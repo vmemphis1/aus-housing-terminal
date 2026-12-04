@@ -2,8 +2,11 @@
 
 `aht` reads plain JSON files from a data folder. There is one file per monthly index release and one file per quarterly rental review.
 
+`aht serve` and `aht fetch` write the release files for you from Cotality's published PDFs (see the README). You only need to write files by hand for rental reviews, for the two early releases that are scanned images, or if you would rather not fetch.
+
 ```
 private-data/
+├── .fetch-state.json      written by the fetcher: what it has read and when
 ├── releases/
 │   ├── 2026-09.json
 │   └── 2026-10.json
@@ -51,6 +54,8 @@ Name each file after the month the results are *as at* (`releases/2026-10.json`)
 | `peak` | Dwellings only. The month of that peak, like `"2026-06"` |
 
 Every field is optional. Use `null` or leave a field out when a release does not publish it. Houses and units can be left out entirely.
+
+Files the fetcher writes also carry an `origin` object with the PDF and article they came from and when they were fetched. The fetcher never overwrites a file without one, so a file you wrote by hand always wins. To have the fetcher redo a month, delete its file and the matching entry under `pdfs` in `.fetch-state.json`.
 
 **Do not edit older files when a new release revises history.** Each file should record what was published at the time. The model reconciles all of them, and the differences become the revisions shown on screen.
 
