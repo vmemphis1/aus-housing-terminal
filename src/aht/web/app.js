@@ -1052,7 +1052,7 @@
       kv(fetchKv, "Last check", when(f.last_check));
       kv(fetchKv, "Result", f.last_error || f.last_result || "—");
       kv(fetchKv, "Next check", f.running ? "after this one" : when(f.next_check));
-      kv(fetchKv, "Schedule", `Every ${f.interval_hours} hours while the app is running. Cotality publishes on the first working day of each month.`);
+      kv(fetchKv, "Schedule", `${f.schedule} Checks only run while the app is running; Cotality publishes on the first working day of each month.`);
     }
     const checkBtn = h("button", { class: "button primary", type: "button", disabled: !f.enabled || f.running, text: f.running ? "Checking…" : "Check for new releases now" });
     checkBtn.addEventListener("click", async () => {

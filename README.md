@@ -16,7 +16,7 @@
 ## Features
 
 - **Web app** (`aht serve`) with interactive charts, light and dark themes, and a table view behind every chart.
-- **Automatic updates.** The app checks Cotality's website every six hours, downloads each new Home Value Index PDF and reads the figures out of it. No typing in numbers.
+- **Automatic updates.** The app checks Cotality's website on a schedule that follows its release cycle (every three hours in the first week of a month until the new release is in, daily otherwise), downloads each new Home Value Index PDF and reads the figures out of it. No typing in numbers.
 - **Market overview** of every capital, the combined indices and the rest of each state: phase, gradient, acceleration, months until the trend turns, momentum surprise, revisions and distance from the high.
 - **City detail** with the index level, gradient and acceleration charts, past turning points and two-month warnings.
 - **Residuals**: momentum surprises and revisions to first prints.
@@ -41,7 +41,7 @@ Or with pip: `pip install git+https://github.com/vmemphis1/aus-housing-terminal.
 aht serve --open
 ```
 
-This starts the web app at <http://localhost:8050> and opens it in your browser. On the first run it downloads every Home Value Index release Cotality has published since September 2025, which takes a minute or two; until then you see the demo data. After that it checks for a new release every six hours while it is running. The figures are saved in `./private-data`.
+This starts the web app at <http://localhost:8050> and opens it in your browser. On the first run it downloads every Home Value Index release Cotality has published since September 2025, which takes a minute or two; until then you see the demo data. After that, while it is running, it checks every three hours in the first week of each month until that month's release is in, and once a day the rest of the time. The figures are saved in `./private-data`.
 
 To fetch without starting the app, for example from a daily cron job:
 
@@ -93,7 +93,7 @@ Markets tend to travel clockwise around the map: rising, top forming, falling, b
 
 | Command | What it does |
 | --- | --- |
-| `aht serve` | Runs the web app and fetches new releases automatically. `--open`, `--port N`, `--interval HOURS`, `--no-fetch`, `--host` |
+| `aht serve` | Runs the web app and fetches new releases automatically. `--open`, `--port N`, `--interval HOURS` (fixed interval instead of the release-cycle schedule), `--no-fetch`, `--host` |
 | `aht fetch` | Downloads and parses any new Cotality releases now |
 | `aht` or `aht overview` | Every region's phase and momentum |
 | `aht city REGION` | One region in detail. `-s momentum\|residuals\|prices\|recent` shows one part |

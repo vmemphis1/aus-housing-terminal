@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,16 @@ import pytest
 from aht import fetch
 from aht.cotality import UnreadablePDF
 from aht.data import load
-from aht.fetch import SITEMAP_URL, Fetcher, Scheduler, is_hvi_pdf, parse_article, parse_sitemap
+from aht.fetch import (
+    SITEMAP_URL,
+    Fetcher,
+    Scheduler,
+    check_interval,
+    expected_release,
+    is_hvi_pdf,
+    parse_article,
+    parse_sitemap,
+)
 
 A1 = "https://www.cotality.com/au/insights/articles/values-fall-in-october"
 A2 = "https://www.cotality.com/au/insights/articles/values-fall-in-november"
@@ -175,3 +185,34 @@ def test_helpers() -> None:
     assert entries == [(A1, "2026-11-02")]
     published, links = parse_article(article("2026-12-01", PDF_NOV, PDF_NOV).decode())
     assert published == "2026-12-01" and links == [PDF_NOV]
+
+
+SYD = timezone(timedelta(hours=11))
+
+
+def test_schedule_speeds_up_in_release_week_until_the_release_is_in(tmp_path: Path) -> None:
+    early = datetime(2026, 12, 2, 9, tzinfo=SYD)
+    seconds, why = check_interval(tmp_path, early)
+    assert seconds == 3 * 3600 and "November 2026" in why
+
+    (tmp_path / "releases").mkdir()
+    (tmp_path / "releases" / "2026-11.json").write_text("{}")
+    seconds, why = check_interval(tmp_path, early)
+    assert seconds == 24 * 3600 and "is in" in why
+
+    late = datetime(2026, 12, 20, 9, tzinfo=SYD)
+    (tmp_path / "releases" / "2026-11.json").unlink()
+    assert check_interval(tmp_path, late)[0] == 24 * 3600
+    assert expected_release(datetime(2027, 1, 3, tzinfo=SYD)) == "2026-12"
+
+
+def test_scheduler_uses_the_release_cycle_or_a_fixed_interval(tmp_path: Path, site: FakeSite) -> None:
+    now = datetime(2026, 12, 2, 9, tzinfo=SYD)
+    sched = Scheduler(tmp_path, get=site.get, delay=0, clock=lambda: now)
+    assert sched.current_interval()[0] == 3 * 3600
+    sched.run_once()  # saves 2026-11, the release due in December
+    assert sched.current_interval()[0] == 24 * 3600
+
+    fixed = Scheduler(tmp_path, interval=600, get=site.get, delay=0)
+    assert fixed.current_interval()[0] == 600
+    assert "--interval" in fixed.current_interval()[1]

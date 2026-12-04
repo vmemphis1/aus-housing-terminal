@@ -92,8 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("serve", parents=[common], help="run the web app and fetch new releases automatically")
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)")
     p.add_argument("--port", type=int, default=8050, help="port to listen on (default 8050)")
-    p.add_argument("--interval", type=float, default=6, metavar="HOURS",
-                   help="hours between checks for a new release (default 6)")
+    p.add_argument("--interval", type=float, metavar="HOURS",
+                   help="check every HOURS hours instead of following Cotality's release cycle "
+                        "(by default: every 3 hours in the first week of a month until the release is in, "
+                        "daily otherwise)")
     p.add_argument("--no-fetch", action="store_true", help="do not fetch anything; serve the files already there")
     p.add_argument("--open", action="store_true", help="open the app in your browser")
 
@@ -132,7 +134,7 @@ def main(argv: list[str] | None = None, stream=None) -> int:
             from .server import serve
 
             serve(own_data_dir(args.data_dir), host=args.host, port=args.port, fetch=not args.no_fetch,
-                  interval_hours=max(args.interval, 0.25), open_browser=args.open,
+                  interval_hours=None if args.interval is None else max(args.interval, 0.25), open_browser=args.open,
                   echo=lambda message: console.print(message, markup=False, highlight=False))
             return 0
         if command == "fetch":

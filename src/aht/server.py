@@ -49,7 +49,7 @@ def _clean(value: Any) -> Any:
 class App:
     """Holds the data folder, reloads it when files change, and runs the fetcher."""
 
-    def __init__(self, data_dir: Path, fetch: bool = True, interval_hours: float = 6) -> None:
+    def __init__(self, data_dir: Path, fetch: bool = True, interval_hours: float | None = None) -> None:
         self.data_dir = Path(data_dir).expanduser()
         self.interval_hours = interval_hours
         self._lock = threading.Lock()
@@ -58,7 +58,8 @@ class App:
         self._error: str | None = None
         self.scheduler: Scheduler | None = None
         if fetch:
-            self.scheduler = Scheduler(self.data_dir, interval=interval_hours * 3600, on_change=self.invalidate)
+            self.scheduler = Scheduler(self.data_dir, interval=None if interval_hours is None else interval_hours * 3600,
+                                       on_change=self.invalidate)
 
     # ------------------------------------------------------------------ data
 
@@ -134,7 +135,7 @@ class App:
                 "enabled": sched is not None,
                 "running": bool(sched and sched.running),
                 "stage": sched.stage if sched else None,
-                "interval_hours": self.interval_hours,
+                "schedule": sched.current_interval()[1] if sched else None,
                 "next_check": sched.next_check() if sched else None,
                 "last_check": state.get("last_check"), "last_success": state.get("last_success"),
                 "last_error": state.get("last_error"), "last_result": state.get("last_result"),
@@ -257,7 +258,7 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
 
 
 def serve(data_dir: Path, host: str = "127.0.0.1", port: int = 8050, fetch: bool = True,
-          interval_hours: float = 6, open_browser: bool = False, echo=print) -> None:
+          interval_hours: float | None = None, open_browser: bool = False, echo=print) -> None:
     app = App(data_dir, fetch=fetch, interval_hours=interval_hours)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     httpd.daemon_threads = True
@@ -266,7 +267,7 @@ def serve(data_dir: Path, host: str = "127.0.0.1", port: int = 8050, fetch: bool
     echo(f"data folder: {app.data_dir}" + ("" if app.has_own_data() else " (empty: showing demo data until the first fetch)"))
     if app.scheduler:
         app.scheduler.start()
-        echo(f"checking Cotality for new releases every {interval_hours:g} hours")
+        echo(f"checking Cotality for new releases. Schedule: {app.scheduler.current_interval()[1]}")
     else:
         echo("automatic fetching is off")
     if host not in ("127.0.0.1", "localhost", "::1"):

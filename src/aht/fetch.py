@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,51 @@ STATE_FILE = ".fetch-state.json"
 USER_AGENT = f"aus-housing-terminal/{__version__}"
 # Bump when the parser changes, so PDFs it could not read before are tried again.
 PARSER_VERSION = 1
+
+# Cotality publishes each month's results on the first working day of the next month, so the
+# app checks often in the first week of a month until that release is in, and daily otherwise.
+RELEASE_WEEK_DAYS = 7
+RELEASE_WEEK_HOURS = 3
+QUIET_HOURS = 24
+
+
+def sydney_now() -> datetime:
+    """The time in Sydney, where Cotality publishes. Falls back to UTC+10 without a time zone database."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo("Australia/Sydney"))
+    except Exception:  # noqa: BLE001 - zoneinfo missing or no tz data
+        return datetime.now(timezone(timedelta(hours=10)))
+
+
+def expected_release(today: datetime) -> str:
+    """The release due to be published this month: last month's results, as YYYY-MM."""
+    first = today.replace(day=1)
+    previous = first - timedelta(days=1)
+    return f"{previous.year:04d}-{previous.month:02d}"
+
+
+def check_interval(data_dir: Path, now: datetime | None = None) -> tuple[float, str]:
+    """Seconds until the next scheduled check, and a sentence saying why."""
+    now = now or sydney_now()
+    due = expected_release(now)
+    have = (Path(data_dir) / "releases" / f"{due}.json").exists()
+    if now.day <= RELEASE_WEEK_DAYS and not have:
+        return RELEASE_WEEK_HOURS * 3600, (
+            f"Every {RELEASE_WEEK_HOURS} hours until the {month_name(due)} release is in, "
+            f"then daily until next month's release week.")
+    if have:
+        return QUIET_HOURS * 3600, (
+            f"Daily. The {month_name(due)} release is in; checks speed up to every "
+            f"{RELEASE_WEEK_HOURS} hours in the first week of next month.")
+    return QUIET_HOURS * 3600, (
+        f"Daily. The {month_name(due)} release has not been found yet; checks speed up to every "
+        f"{RELEASE_WEEK_HOURS} hours in the first week of each month.")
+
+
+def month_name(as_at: str) -> str:
+    return datetime.strptime(as_at, "%Y-%m").strftime("%B %Y")
 
 _SITEMAP_ENTRY = re.compile(r"<url>\s*<loc>([^<]+)</loc>(?:\s*<lastmod>([^<]+)</lastmod>)?", re.S)
 _PDF_LINK = re.compile(r"https?://(?:discover|pages)\.cotality\.com/[^\"'\s<>]+?\.pdf", re.I)
@@ -264,15 +309,21 @@ def _write_json(path: Path, body: Any) -> None:
 # ---------------------------------------------------------------------- scheduling
 
 class Scheduler:
-    """Runs the fetcher in a background thread: at start-up if the data is stale,
-    then every ``interval`` seconds, and whenever :meth:`trigger` is called."""
+    """Runs the fetcher in a background thread: at start-up if the data is stale, then on a
+    schedule, and whenever :meth:`trigger` is called.
 
-    def __init__(self, data_dir: Path, interval: float = 6 * 3600, get: Getter = http_get,
-                 on_change: Callable[[], None] | None = None, delay: float = 0.5) -> None:
+    With ``interval=None`` (the default) the schedule follows Cotality's release cycle (see
+    :func:`check_interval`). A number of seconds gives a fixed interval instead.
+    """
+
+    def __init__(self, data_dir: Path, interval: float | None = None, get: Getter = http_get,
+                 on_change: Callable[[], None] | None = None, delay: float = 0.5,
+                 clock: Callable[[], datetime] = sydney_now) -> None:
         self.data_dir = Path(data_dir)
         self.interval = interval
         self.get = get
         self.delay = delay
+        self.clock = clock
         self.on_change = on_change or (lambda: None)
         self.stage: str | None = None
         self.last: FetchResult | None = None
@@ -286,25 +337,33 @@ class Scheduler:
     def running(self) -> bool:
         return self._running
 
-    def next_check(self) -> str | None:
+    def current_interval(self) -> tuple[float, str]:
+        """Seconds between checks right now, and a sentence describing the schedule."""
+        if self.interval is not None:
+            return self.interval, f"Every {self.interval / 3600:g} hours (set with --interval)."
+        return check_interval(self.data_dir, self.clock())
+
+    def _last_check(self) -> datetime | None:
         last = load_state(self.data_dir).get("last_check")
         if not last:
             return None
         try:
-            then = datetime.fromisoformat(last)
+            return datetime.fromisoformat(last)
         except ValueError:
             return None
-        return datetime.fromtimestamp(then.timestamp() + self.interval, timezone.utc).replace(microsecond=0).isoformat()
+
+    def next_check(self) -> str | None:
+        then = self._last_check()
+        if then is None:
+            return None
+        seconds, _ = self.current_interval()
+        return datetime.fromtimestamp(then.timestamp() + seconds, timezone.utc).replace(microsecond=0).isoformat()
 
     def due(self) -> bool:
-        last = load_state(self.data_dir).get("last_check")
-        if not last:
+        then = self._last_check()
+        if then is None:
             return True
-        try:
-            age = time.time() - datetime.fromisoformat(last).timestamp()
-        except ValueError:
-            return True
-        return age >= self.interval
+        return self.clock().timestamp() - then.timestamp() >= self.current_interval()[0]
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="aht-fetch", daemon=True)
