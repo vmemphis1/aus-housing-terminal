@@ -105,6 +105,18 @@ def resolve_data_dir(explicit: str | None = None) -> Path:
     return demo_dir()
 
 
+def own_data_dir(explicit: str | None = None) -> Path:
+    """Where fetched releases are written: --data-dir, then $AHT_DATA_DIR, then ./private-data.
+
+    Unlike :func:`resolve_data_dir` this never falls back to the bundled demo data,
+    and the folder does not have to exist yet.
+    """
+    for candidate in (explicit, os.environ.get(ENV_VAR)):
+        if candidate:
+            return Path(candidate).expanduser()
+    return Path.cwd() / LOCAL_DIR
+
+
 # --------------------------------------------------------------------------- loading
 
 def load(path: Path) -> Dataset:

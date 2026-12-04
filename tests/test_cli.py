@@ -107,3 +107,33 @@ def test_resolve_region(text: str, code: str) -> None:
 @pytest.mark.parametrize(("text", "ptype"), [("house", "houses"), ("Apartments", "units"), ("all", "dwellings")])
 def test_resolve_type(text: str, ptype: str) -> None:
     assert resolve_type(text) == ptype
+
+
+def test_fetch_command_writes_to_private_data(run_cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aht import fetch
+
+    seen: list[Path] = []
+
+    class FakeFetcher:
+        def __init__(self, data_dir: Path, progress=None, **kwargs) -> None:
+            seen.append(Path(data_dir))
+            self.progress = progress
+
+        def run(self) -> fetch.FetchResult:
+            self.progress("Reading articles (1 of 2)")
+            self.progress("Reading articles (2 of 2)")
+            return fetch.FetchResult(started="now", saved=["2026-11"], articles_read=2)
+
+    monkeypatch.setattr(fetch, "Fetcher", FakeFetcher)
+    code, out = run_cli("fetch")
+    assert code == 0
+    assert seen == [Path.cwd() / "private-data"]
+    assert out.count("Reading articles") == 1
+    assert "1 new release (2026-11)" in out
+
+
+def test_serve_and_fetch_are_listed_in_help(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    assert "serve" in out and "fetch" in out

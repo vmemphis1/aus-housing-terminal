@@ -4,17 +4,19 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![Licence](https://img.shields.io/badge/licence-MIT-green)
 
-**Housing momentum for Australian cities, in your terminal.**
+**Housing momentum for Australian cities, in your browser or your terminal.**
 
-`aht` reads the monthly Cotality Home Value Index, rebuilds one revised monthly growth path for each of 17 regions, and charts the price gradient (the first derivative), its acceleration (the second derivative) and the residuals around them. The aim is to see tops and bottoms forming before they show up in annual figures.
+`aht` fetches the monthly Cotality Home Value Index as soon as it is published, rebuilds one revised monthly growth path for each of 17 regions, and charts the price gradient (the first derivative), its acceleration (the second derivative) and the residuals around them. The aim is to see tops and bottoms forming before they show up in annual figures.
 
 ![Market overview](docs/images/overview.png)
 
 > [!NOTE]
-> Every screenshot uses the bundled **demo data, which is synthetic**. This repository contains no Cotality figures. See [Using your own data](#using-your-own-data).
+> Every screenshot uses the bundled **demo data, which is synthetic**. This repository contains no Cotality figures. Real figures are downloaded to a git-ignored folder on your machine. See [Where the data comes from](#where-the-data-comes-from).
 
 ## Features
 
+- **Web app** (`aht serve`) with interactive charts, light and dark themes, and a table view behind every chart.
+- **Automatic updates.** The app checks Cotality's website on a schedule that follows its release cycle (every three hours in the first week of a month until the new release is in, daily otherwise), downloads each new Home Value Index PDF and reads the figures out of it. No typing in numbers.
 - **Market overview** of every capital, the combined indices and the rest of each state: phase, gradient, acceleration, months until the trend turns, momentum surprise, revisions and distance from the high.
 - **City detail** with the index level, gradient and acceleration charts, past turning points and two-month warnings.
 - **Residuals**: momentum surprises and revisions to first prints.
@@ -22,7 +24,8 @@
 - **Momentum map** with every region on one gradient-against-acceleration chart and a six-month trail.
 - **Valuation table**: yields, value growth against rent growth, the house–unit spread and the unit/house price ratio.
 - **CSV and JSON export**, SVG screenshots and a data validator.
-- Fits any terminal from 80 columns wide. One dependency ([Rich](https://github.com/Textualize/rich)).
+- A terminal version of every screen that fits any terminal from 80 columns wide.
+- Two dependencies: [Rich](https://github.com/Textualize/rich) for the terminal and [pdfplumber](https://github.com/jsvine/pdfplumber) to read the release PDFs. The web server uses only the standard library.
 
 ## Install
 
@@ -33,6 +36,20 @@ pipx install git+https://github.com/vmemphis1/aus-housing-terminal.git
 Or with pip: `pip install git+https://github.com/vmemphis1/aus-housing-terminal.git`. Python 3.10 or newer.
 
 ## Quick start
+
+```bash
+aht serve --open
+```
+
+This starts the web app at <http://localhost:8050> and opens it in your browser. On the first run it downloads every Home Value Index release Cotality has published since September 2025, which takes a minute or two; until then you see the demo data. After that, while it is running, it checks every three hours in the first week of each month until that month's release is in, and once a day the rest of the time. The figures are saved in `./private-data`.
+
+To fetch without starting the app, for example from a daily cron job:
+
+```bash
+aht fetch
+```
+
+### In the terminal
 
 ```bash
 aht                          # market overview
@@ -66,7 +83,7 @@ The index line is coloured by phase. White dots mark past turning points and tri
 
 ![Momentum map](docs/images/map.png)
 
-Markets tend to travel anticlockwise around the map: rising, top forming, falling, bottom forming.
+Markets tend to travel clockwise around the map: rising, top forming, falling, bottom forming.
 
 ### Valuation
 
@@ -74,8 +91,10 @@ Markets tend to travel anticlockwise around the map: rising, top forming, fallin
 
 ## Commands
 
-| Command | What it shows |
+| Command | What it does |
 | --- | --- |
+| `aht serve` | Runs the web app and fetches new releases automatically. `--open`, `--port N`, `--interval HOURS` (fixed interval instead of the release-cycle schedule), `--no-fetch`, `--host` |
+| `aht fetch` | Downloads and parses any new Cotality releases now |
 | `aht` or `aht overview` | Every region's phase and momentum |
 | `aht city REGION` | One region in detail. `-s momentum\|residuals\|prices\|recent` shows one part |
 | `aht map` | Gradient against acceleration for every region. `--region` adds a trail |
@@ -88,24 +107,43 @@ Markets tend to travel anticlockwise around the map: rising, top forming, fallin
 
 Most commands take `--type dwellings|houses|units`. Global options: `--data-dir DIR`, `--width N`, `--svg FILE` and `--no-color`.
 
-## Using your own data
+## Where the data comes from
 
-The terminal reads one JSON file per monthly release and one per quarterly rental review. It looks for them in this order:
+Cotality publishes each month's Home Value Index on the first working day of the month, in an article on [cotality.com/au](https://www.cotality.com/au/insights) that links to a PDF of the results. `aht serve` and `aht fetch`:
+
+1. read Cotality's site map and list its Australian articles,
+2. open the articles they have not seen before and collect the PDF links,
+3. download each Home Value Index PDF, read the index tables (month, quarter and annual change, gross yield and median value for dwellings, houses and units in 17 regions) and the change-from-peak table, and
+4. save one file per month to `private-data/releases/YYYY-MM.json`.
+
+What has been read is remembered in `private-data/.fetch-state.json`, so later checks only open new articles. Each month keeps the figures as they were first published, so later revisions show up as revisions. A file you entered by hand is never overwritten. The **Data** screen shows every PDF found, what happened to it and when the next check is due.
+
+Some things still need a person:
+
+- **Two early releases (August and September 2025) are scanned images** with no text to read. The Data screen flags them. To include those months, fill them in by hand as below.
+- **Rents and vacancy rates** come from Cotality's Quarterly Rental Review, which is only available through a sign-up form, so it is not downloaded. Without it the rent columns on the Valuation screen stay empty. Add a quarter by hand as below.
+- **If Cotality changes its website or PDF layout,** a check reports the problem on the Data screen and in `aht fetch`, and nothing is saved until the parser is updated.
+
+### Adding figures by hand
+
+The app reads one JSON file per monthly release and one per quarterly rental review. It looks for them in this order:
 
 1. `--data-dir DIR`
 2. the `AHT_DATA_DIR` environment variable
 3. a `private-data` folder in the current directory
-4. the bundled demo data
-
-To add a month:
+4. the bundled demo data (the terminal only; the web app shows it until the first fetch finishes)
 
 ```bash
-aht data template 2026-11 > private-data/releases/2026-11.json
-# fill in the figures from the release, leaving null for anything not published
+aht data template 2026-12 --rents > private-data/rents/2026-12.json
+# fill in the figures, leaving null for anything not published
 aht data validate
 ```
 
-`private-data/` is in `.gitignore`. Cotality's figures are proprietary, so keep them out of public repositories. The full schema is in [docs/data-format.md](docs/data-format.md).
+The web app picks up new or changed files straight away. The full schema is in [docs/data-format.md](docs/data-format.md).
+
+### Keep the figures private
+
+Cotality's figures are proprietary. They are saved only in `private-data/`, which is in `.gitignore`. The web server listens on `127.0.0.1` by default, so only your own machine can reach it. Do not publish the folder, commit it, or put the server on the internet.
 
 ## How it works
 
@@ -135,7 +173,7 @@ ruff check .
 
 ## Disclaimer
 
-This project is not affiliated with or endorsed by Cotality. It is a personal analysis tool, not financial advice. Projections describe the current curvature of the data and are not forecasts.
+This project is not affiliated with or endorsed by Cotality. It reads Cotality's public media releases for personal analysis; check Cotality's terms of use before using the figures for anything else. It is a personal analysis tool, not financial advice. Projections describe the current curvature of the data and are not forecasts.
 
 ## Licence
 

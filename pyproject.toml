@@ -4,20 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aus-housing-terminal"
-version = "1.0.0"
-description = "Housing momentum for Australian cities in the terminal: gradient, acceleration and residuals from Cotality Home Value Index releases."
+version = "1.1.0"
+description = "Housing momentum for Australian cities in your browser or terminal: gradient, acceleration and residuals from Cotality Home Value Index releases, fetched automatically."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-keywords = ["housing", "property", "australia", "momentum", "terminal", "cli"]
+keywords = ["housing", "property", "australia", "momentum", "terminal", "cli", "dashboard"]
 classifiers = [
     "Environment :: Console",
+    "Environment :: Web Environment",
     "Intended Audience :: Financial and Insurance Industry",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Topic :: Office/Business :: Financial :: Investment",
 ]
-dependencies = ["rich>=13.7"]
+dependencies = ["rich>=13.7", "pdfplumber>=0.11"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
@@ -29,7 +30,7 @@ aht = "aht.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-aht = ["demo_data/releases/*.json", "demo_data/rents/*.json"]
+aht = ["demo_data/releases/*.json", "demo_data/rents/*.json", "web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

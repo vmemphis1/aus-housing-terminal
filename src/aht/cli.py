@@ -11,7 +11,7 @@ from pathlib import Path
 from rich.console import Console
 
 from . import __version__, views
-from .data import DataError, load, release_template, rents_template, resolve_data_dir, validate_dir
+from .data import DataError, load, own_data_dir, release_template, rents_template, resolve_data_dir, validate_dir
 from .regions import REGIONS, resolve_region, resolve_type
 from .theme import MUTED, SVG_THEME
 
@@ -33,6 +33,8 @@ examples:
   aht valuation                yields, price-vs-rent gaps, vacancy
   aht export signals -f csv    latest signals as CSV
   aht data template 2026-11    blank release file to fill in
+  aht serve --open             web app that pulls new releases automatically
+  aht fetch                    download any new releases now
 
 data: --data-dir, then $AHT_DATA_DIR, then ./private-data, else the bundled demo data.
 """
@@ -87,6 +89,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", "-f", choices=("csv", "json"), default="csv")
     p.add_argument("--output", "-o", metavar="FILE", help="write to FILE instead of standard output")
 
+    p = sub.add_parser("serve", parents=[common], help="run the web app and fetch new releases automatically")
+    p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=8050, help="port to listen on (default 8050)")
+    p.add_argument("--interval", type=float, metavar="HOURS",
+                   help="check every HOURS hours instead of following Cotality's release cycle "
+                        "(by default: every 3 hours in the first week of a month until the release is in, "
+                        "daily otherwise)")
+    p.add_argument("--no-fetch", action="store_true", help="do not fetch anything; serve the files already there")
+    p.add_argument("--open", action="store_true", help="open the app in your browser")
+
+    sub.add_parser("fetch", parents=[common], help="download and parse any new Cotality releases now")
+
     p = sub.add_parser("data", parents=[common], help="inspect, validate or template data files")
     dsub = p.add_subparsers(dest="data_command", metavar="action")
     dsub.add_parser("info", parents=[common], help="where the data comes from and what it covers (default)")
@@ -116,6 +130,15 @@ def main(argv: list[str] | None = None, stream=None) -> int:
             body = rents_template(args.month) if args.rents else release_template(args.month)
             console.out(json.dumps(body, indent=1), highlight=False)
             return 0
+        if command == "serve":
+            from .server import serve
+
+            serve(own_data_dir(args.data_dir), host=args.host, port=args.port, fetch=not args.no_fetch,
+                  interval_hours=None if args.interval is None else max(args.interval, 0.25), open_browser=args.open,
+                  echo=lambda message: console.print(message, markup=False, highlight=False))
+            return 0
+        if command == "fetch":
+            return fetch(own_data_dir(args.data_dir), console)
         if command == "regions":
             for r in REGIONS:
                 console.print(f"[bold]{r.code:<5}[/] {r.name:<20} [{MUTED}]{r.group}[/]")
@@ -149,6 +172,27 @@ def main(argv: list[str] | None = None, stream=None) -> int:
         return 2
     if args.svg:
         console.save_svg(args.svg, title="aus-housing-terminal", theme=SVG_THEME)
+    return 0
+
+
+def fetch(path: Path, console: Console) -> int:
+    from .fetch import Fetcher
+
+    console.print(f"Checking Cotality for new releases into {path}", markup=False)
+    stages: list[str] = []
+
+    def progress(message: str) -> None:
+        if not stages or stages[-1].split(" (")[0] != message.split(" (")[0]:
+            console.print(f"  {message.split(' (')[0]}…", style=MUTED, markup=False)
+        stages.append(message)
+
+    result = Fetcher(path, progress=progress).run()
+    for problem in result.problems:
+        console.print(f"[yellow]![/] {problem}", highlight=False)
+    if result.error:
+        console.print(f"[bold red]error:[/] {result.error}", highlight=False)
+        return 1
+    console.print(f"[green]✓[/] {result.summary()}", highlight=False)
     return 0
 
 
