@@ -17,8 +17,10 @@ as docs/data-format.md asks.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+import ssl
 import threading
 import time
 import urllib.parse
@@ -38,6 +40,8 @@ STATE_FILE = ".fetch-state.json"
 USER_AGENT = f"aus-housing-terminal/{__version__}"
 # Bump when the parser changes, so PDFs it could not read before are tried again.
 PARSER_VERSION = 1
+# The CA bundle macOS keeps up to date, for Pythons that come without one.
+MACOS_CA_FILE = "/etc/ssl/cert.pem"
 
 # Cotality publishes each month's results on the first working day of the next month, so the
 # app checks often in the first week of a month until that release is in, and daily otherwise.
@@ -95,9 +99,36 @@ DONE = {"saved", "unreadable", "duplicate", "kept"}
 Getter = Callable[[str], bytes]
 
 
+def extra_ca_file(context: ssl.SSLContext) -> str | None:
+    """A CA bundle to add to ``context`` when Python found none of its own, else None.
+
+    The python.org installers for macOS ship without CA certificates until their
+    "Install Certificates" script is run, so every HTTPS request fails with
+    CERTIFICATE_VERIFY_FAILED. Use certifi if it is installed, else the bundle
+    macOS keeps in /etc/ssl. A bundle set with $SSL_CERT_FILE counts as Python's own.
+    """
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile or paths.capath or context.get_ca_certs():
+        return None
+    try:
+        import certifi
+    except ImportError:
+        return MACOS_CA_FILE if Path(MACOS_CA_FILE).is_file() else None
+    return certifi.where()
+
+
+@functools.cache
+def ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    cafile = extra_ca_file(context)
+    if cafile:
+        context.load_verify_locations(cafile)
+    return context
+
+
 def http_get(url: str, timeout: float = 60) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:
         return response.read()
 
 

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import ssl
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -185,6 +188,42 @@ def test_helpers() -> None:
     assert entries == [(A1, "2026-11-02")]
     published, links = parse_article(article("2026-12-01", PDF_NOV, PDF_NOV).decode())
     assert published == "2026-12-01" and links == [PDF_NOV]
+
+
+class FakeContext:
+    def __init__(self, *certs: dict) -> None:
+        self.certs = list(certs)
+
+    def get_ca_certs(self) -> list[dict]:
+        return self.certs
+
+
+NO_PATHS = ssl.DefaultVerifyPaths(None, None, "SSL_CERT_FILE", "", "SSL_CERT_DIR", "")
+
+
+def test_no_ca_bundle_is_added_when_python_has_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fetch.ssl, "get_default_verify_paths", lambda: NO_PATHS._replace(cafile="/etc/ssl/certs/ca.crt"))
+    assert fetch.extra_ca_file(FakeContext()) is None
+    monkeypatch.setattr(fetch.ssl, "get_default_verify_paths", lambda: NO_PATHS._replace(capath="/etc/ssl/certs"))
+    assert fetch.extra_ca_file(FakeContext()) is None
+    monkeypatch.setattr(fetch.ssl, "get_default_verify_paths", lambda: NO_PATHS)
+    assert fetch.extra_ca_file(FakeContext({"subject": ()})) is None  # e.g. Windows' certificate store
+
+
+def test_python_without_certificates_falls_back_to_certifi_then_macos(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # python.org's macOS Python before "Install Certificates" is run.
+    monkeypatch.setattr(fetch.ssl, "get_default_verify_paths", lambda: NO_PATHS)
+    bundle = tmp_path / "cert.pem"
+    bundle.write_text("")
+    monkeypatch.setattr(fetch, "MACOS_CA_FILE", str(bundle))
+
+    monkeypatch.setitem(sys.modules, "certifi", SimpleNamespace(where=lambda: "/certifi/cacert.pem"))
+    assert fetch.extra_ca_file(FakeContext()) == "/certifi/cacert.pem"
+    monkeypatch.setitem(sys.modules, "certifi", None)  # not installed
+    assert fetch.extra_ca_file(FakeContext()) == str(bundle)
+    bundle.unlink()
+    assert fetch.extra_ca_file(FakeContext()) is None
 
 
 SYD = timezone(timedelta(hours=11))
