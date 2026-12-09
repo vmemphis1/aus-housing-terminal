@@ -14,6 +14,11 @@ A data directory holds two folders of JSON files:
 
 Every field is optional: leave out what a release does not publish. See
 ``docs/data-format.md`` for the full schema.
+
+The fetcher also writes two files from SQM Research (see :mod:`aht.sqm`):
+``sqm/weekly-rents.json`` with weekly asking rents and ``sqm/vacancy.json`` with
+monthly vacancy rates. Where they cover a region they are used in place of the
+rental review files.
 """
 
 from __future__ import annotations
@@ -21,7 +26,9 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -29,10 +36,15 @@ from typing import Any
 from .regions import BY_CODE, CAPITALS, CODES, PROPERTY_TYPES
 
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RELEASE_FIELDS = ("m", "q", "a", "yield", "median", "from_peak", "peak")
 RENT_FIELDS = ("rent", "q", "a")
 ENV_VAR = "AHT_DATA_DIR"
 LOCAL_DIR = "private-data"
+WEEKLY_RENTS_FILE = "sqm/weekly-rents.json"
+VACANCY_FILE = "sqm/vacancy.json"
+WEEKLY_COLUMNS = ("date", "houses", "units", "dwellings")
+VACANCY_COLUMNS = ("month", "rate", "vacancies")
 
 
 class DataError(Exception):
@@ -66,11 +78,56 @@ class RentQuarter:
 
 
 @dataclass
+class WeeklyRents:
+    """SQM Research's weekly asking rents for one region, oldest reading first."""
+
+    dates: list[str]
+    values: dict[str, list[float | None]]
+    week_ending: str | None = None
+
+    @property
+    def latest_date(self) -> str | None:
+        return self.dates[-1] if self.dates else None
+
+    @property
+    def as_at(self) -> str | None:
+        """The week the latest reading covers: the table's "week ending" date, else SQM's date for it."""
+        return self.week_ending or self.latest_date
+
+    def latest(self, ptype: str) -> float | None:
+        values = self.values.get(ptype) or []
+        return values[-1] if values else None
+
+    def change(self, ptype: str, months: int) -> float | None:
+        """% change of the latest reading on the one ``months`` months earlier, as SQM's own table reports it."""
+        values = self.values.get(ptype) or []
+        if not self.dates or not values or values[-1] is None:
+            return None
+        last = date.fromisoformat(self.dates[-1])
+        year, month = divmod(last.year * 12 + last.month - 1 - months, 12)
+        target = date(year, month + 1, min(last.day, 28)).isoformat()
+        # The reading on that day, else the closest one in the week before it.
+        earlier = [i for i, d in enumerate(self.dates) if d <= target]
+        if not earlier:
+            return None
+        i = earlier[-1]
+        if self.dates[i] < (date.fromisoformat(target) - timedelta(days=7)).isoformat() or not values[i]:
+            return None
+        return round(100 * (values[-1] / values[i] - 1), 2)
+
+    def series(self, ptype: str, since: str | None = None) -> list[tuple[str, float]]:
+        values = self.values.get(ptype) or []
+        return [(d, v) for d, v in zip(self.dates, values, strict=False) if v is not None and (since is None or d >= since)]
+
+
+@dataclass
 class Dataset:
     releases: list[Release]
     rents: list[RentQuarter]
     demo: bool
     location: str
+    weekly_rents: dict[str, WeeklyRents] = field(default_factory=dict)
+    vacancy: dict[str, list[tuple[str, float]]] = field(default_factory=dict)
 
     @property
     def latest(self) -> str | None:
@@ -144,7 +201,30 @@ def load(path: Path) -> Dataset:
     releases.sort(key=lambda r: r.as_at)
     rents.sort(key=lambda r: r.as_at)
     is_demo = path.resolve() == demo_dir().resolve() or (bool(demo_flags) and all(demo_flags))
-    return Dataset(releases, rents, is_demo, str(path))
+    weekly, vacancy = load_sqm(path)
+    return Dataset(releases, rents, is_demo, str(path), weekly, vacancy)
+
+
+def load_sqm(path: Path) -> tuple[dict[str, WeeklyRents], dict[str, list[tuple[str, float]]]]:
+    """SQM Research's weekly rents and vacancy rates by region, or empty when they have not been fetched."""
+    weekly: dict[str, WeeklyRents] = {}
+    vacancy: dict[str, list[tuple[str, float]]] = {}
+    for name, check in ((WEEKLY_RENTS_FILE, validate_weekly_rents), (VACANCY_FILE, validate_vacancy)):
+        file = path / name
+        if not file.is_file():
+            continue
+        raw = _read(file)
+        problems = check(raw)
+        if problems:
+            raise DataError(f"{file}: {problems[0]}" + (f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""))
+        for code, body in raw["regions"].items():
+            rows = body.get("rows") or []
+            if name == WEEKLY_RENTS_FILE:
+                values = {ptype: [_num(row[k]) for row in rows] for k, ptype in enumerate(WEEKLY_COLUMNS[1:], start=1)}
+                weekly[code] = WeeklyRents([row[0] for row in rows], values, body.get("week_ending"))
+            else:
+                vacancy[code] = [(row[0], float(row[1])) for row in rows if _num(row[1]) is not None]
+    return weekly, vacancy
 
 
 def _read(file: Path) -> dict[str, Any]:
@@ -235,6 +315,70 @@ def validate_rents(raw: dict[str, Any], stem: str | None = None) -> list[str]:
     return problems
 
 
+def _validate_series(raw: Any, columns: tuple[str, ...], key_re: re.Pattern[str], example: str,
+                     check: Callable[[list[Any]], str | None]) -> list[str]:
+    """Shared checks for the SQM files: known regions, each with rows of ``columns`` in date order.
+
+    The first column is the row's date or month, written like ``example``.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("regions"), dict):
+        return ["'regions' must be an object keyed by region code"]
+    problems: list[str] = []
+    for code, body in raw["regions"].items():
+        if code not in BY_CODE:
+            problems.append(f"unknown region code '{code}'")
+            continue
+        rows = body.get("rows") if isinstance(body, dict) else None
+        if not isinstance(rows, list):
+            problems.append(f"{code}: expected an object with a 'rows' list")
+            continue
+        previous = ""
+        for row in rows:
+            if not isinstance(row, list) or len(row) != len(columns):
+                problems.append(f"{code}: each row must be [{', '.join(columns)}]")
+                break
+            key = row[0]
+            if not isinstance(key, str) or not key_re.match(key):
+                problems.append(f"{code}: {key!r} should be a {columns[0]} like {example}")
+                break
+            if key <= previous:
+                problems.append(f"{code}: rows must be in {columns[0]} order without repeats ({key})")
+                break
+            previous = key
+            problem = check(row)
+            if problem:
+                problems.append(f"{code} {key}: {problem}")
+                break
+    return problems
+
+
+def validate_weekly_rents(raw: Any) -> list[str]:
+    def check(row: list[Any]) -> str | None:
+        for name, value in zip(WEEKLY_COLUMNS[1:], row[1:], strict=True):
+            if value is not None and (_num(value) is None or not 20 <= value <= 20_000):
+                return f"{name} = {value!r} should be a weekly rent in dollars or null"
+        return None
+
+    problems = _validate_series(raw, WEEKLY_COLUMNS, DAY_RE, '"2026-12-01"', check)
+    for code, body in (raw.get("regions") or {}).items() if isinstance(raw, dict) else ():
+        week = body.get("week_ending") if isinstance(body, dict) else None
+        if week is not None and not (isinstance(week, str) and DAY_RE.match(week)):
+            problems.append(f"{code}: week_ending should be a date like \"2026-12-04\" or null")
+    return problems
+
+
+def validate_vacancy(raw: Any) -> list[str]:
+    def check(row: list[Any]) -> str | None:
+        rate, count = row[1], row[2]
+        if rate is not None and (_num(rate) is None or not 0 <= rate <= 30):
+            return f"rate = {rate!r} should be a vacancy rate in % or null"
+        if count is not None and (not isinstance(count, int) or isinstance(count, bool) or count < 0):
+            return f"vacancies = {count!r} should be a count or null"
+        return None
+
+    return _validate_series(raw, VACANCY_COLUMNS, MONTH_RE, '"2026-10"', check)
+
+
 def validate_dir(path: Path) -> list[str]:
     """Every problem in every file, for `aht data validate`."""
     out: list[str] = []
@@ -251,6 +395,16 @@ def validate_dir(path: Path) -> list[str]:
                 out.append(str(exc))
                 continue
             out.extend(f"{file.name}: {p}" for p in check(raw, file.stem))
+    for name, series_check in ((WEEKLY_RENTS_FILE, validate_weekly_rents), (VACANCY_FILE, validate_vacancy)):
+        file = path / name
+        if not file.is_file():
+            continue
+        try:
+            raw = _read(file)
+        except DataError as exc:
+            out.append(str(exc))
+            continue
+        out.extend(f"{name}: {p}" for p in series_check(raw))
     return out
 
 

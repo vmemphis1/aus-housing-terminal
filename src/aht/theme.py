@@ -91,3 +91,20 @@ def quarter(label: str | None) -> str:
     if not label:
         return "—"
     return f"{('Mar', 'Jun', 'Sep', 'Dec')[(int(label[5:7]) - 1) // 3]} qtr {label[:4]}"
+
+
+def day_long(label: str | None) -> str:
+    """'2026-12-04' as '4 Dec 2026'."""
+    if not label:
+        return "—"
+    return f"{int(label[8:10])} {MONTH_NAMES[int(label[5:7]) - 1]} {label[:4]}"
+
+
+def rent_when(label: str | None, source: str | None) -> str:
+    """When a rent figure is from: a week for SQM Research's weekly rents, else a rental review's quarter."""
+    return f"Wk to {day_long(label)}" if source == "sqm" else quarter(label)
+
+
+def vacancy_when(label: str | None, source: str | None) -> str:
+    """When a vacancy rate is from: a month for SQM Research's monthly rates, else a rental review's quarter."""
+    return month_long(label) if source == "sqm" else quarter(label)

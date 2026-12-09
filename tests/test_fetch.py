@@ -11,12 +11,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from aht import fetch
+from aht import fetch, sqm
 from aht.cotality import UnreadablePDF
-from aht.data import load
+from aht.data import load, load_sqm
 from aht.fetch import (
     SITEMAP_URL,
     Fetcher,
+    RentFetcher,
     Scheduler,
     check_interval,
     expected_release,
@@ -255,3 +256,142 @@ def test_scheduler_uses_the_release_cycle_or_a_fixed_interval(tmp_path: Path, si
     fixed = Scheduler(tmp_path, interval=600, get=site.get, delay=0)
     assert fixed.current_interval()[0] == 600
     assert "--interval" in fixed.current_interval()[1]
+
+
+# ---------------------------------------------------------------------- SQM Research rents and vacancy rates
+
+def sqm_files(path: Path) -> dict[str, int]:
+    return {p.name: p.stat().st_mtime_ns for p in (path / "sqm").iterdir()}
+
+
+def test_rents_and_vacancy_rates_are_saved_for_every_region(tmp_path: Path, sqm_site) -> None:
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert result.error is None and result.problems == []
+    assert result.rents == list(sqm.RENT_REGIONS) and result.vacancy == list(sqm.VACANCY_REGIONS)
+    assert (result.rents_to, result.vacancy_to) == ("2026-12-04", "2026-10")
+    assert result.summary() == ("Rents updated to the week ending 4 Dec 2026 (10 regions) · "
+                                "Vacancy updated to October 2026 (9 regions)")
+
+    weekly, vacancy = load_sqm(tmp_path)
+    syd = weekly["SYD"]
+    assert (syd.latest_date, syd.as_at) == ("2026-12-01", "2026-12-04")
+    assert syd.latest("houses") == sqm_site.rent("SYD", len(syd.dates) - 1)[0]
+    assert set(vacancy) == set(sqm.VACANCY_REGIONS) and vacancy["AUS"][-1] == ("2026-10", 2.37)
+
+    body = json.loads((tmp_path / "sqm" / "weekly-rents.json").read_text())
+    assert body["columns"] == ["date", "houses", "units", "dwellings"]
+    assert body["regions"]["MEL"]["page"] == sqm.rents_url("MEL") and body["regions"]["MEL"]["fetched"]
+    state = json.loads((tmp_path / ".fetch-state.json").read_text())["sqm"]
+    assert state["last_success"] and state["last_error"] is None and state["last_result"] == result.summary()
+
+
+def test_a_check_with_nothing_new_reads_two_pages(tmp_path: Path, sqm_site) -> None:
+    RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    files = sqm_files(tmp_path)
+    sqm_site.calls.clear()
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert sqm_site.calls == [sqm.rents_url("SYD"), sqm.vacancy_url("SYD")]
+    assert not result.changed
+    assert result.summary() == "Rents unchanged, to the week ending 4 Dec 2026 · Vacancy unchanged, to October 2026"
+    assert sqm_files(tmp_path) == files
+
+
+def test_a_new_week_reads_every_rents_page(tmp_path: Path, sqm_site) -> None:
+    RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    sqm_site.advance()
+    sqm_site.calls.clear()
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert sqm_site.calls == [sqm.rents_url(code) for code in sqm.RENT_REGIONS] + [sqm.vacancy_url("SYD")]
+    assert (result.rents, result.vacancy, result.rents_to) == (list(sqm.RENT_REGIONS), [], "2026-12-11")
+    assert load_sqm(tmp_path)[0]["AUS"].latest_date == "2026-12-08"
+
+
+def test_a_region_that_fails_is_tried_again_next_time(tmp_path: Path, sqm_site) -> None:
+    sqm_site.down = {"HOB"}
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert result.error is None
+    assert [p.split(":")[0] for p in result.problems] == ["weekly rents, Hobart", "vacancy rates, Hobart"]
+    assert "HOB" not in result.rents and result.summary().endswith("(8 regions) · 2 problems")
+
+    sqm_site.down.clear()
+    sqm_site.calls.clear()
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert sqm_site.calls == [sqm.rents_url("SYD"), sqm.rents_url("HOB"), sqm.vacancy_url("SYD"), sqm.vacancy_url("HOB")]
+    assert (result.rents, result.vacancy, result.problems) == (["HOB"], ["HOB"], [])
+    assert list(load_sqm(tmp_path)[0]) == list(sqm.RENT_REGIONS)
+
+
+def test_figures_that_fail_validation_are_not_saved(tmp_path: Path, sqm_site, monkeypatch: pytest.MonkeyPatch) -> None:
+    rent = sqm_site.rent
+    monkeypatch.setattr(sqm_site, "rent", lambda code, n: (60_000, 450, 520) if code == "PER" else rent(code, n))
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert len(result.problems) == 1 and "Perth" in result.problems[0] and "failed validation" in result.problems[0]
+    assert "PER" not in load_sqm(tmp_path)[0]
+
+
+def test_one_series_failing_keeps_the_other(tmp_path: Path, sqm_site, monkeypatch: pytest.MonkeyPatch) -> None:
+    RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    monkeypatch.setattr(sqm_site, "vacancy_rows", lambda code: [])
+    sqm_site.advance()
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert result.error is None
+    assert result.problems == ["vacancy rates: the page has no vacancy rate chart data"]
+    assert result.summary() == ("Rents updated to the week ending 11 Dec 2026 (10 regions) · "
+                                "Vacancy unchanged, to October 2026 · 1 problem")
+    assert load_sqm(tmp_path)[1]["SYD"][-1][0] == "2026-10"
+
+
+def test_sqm_being_unreachable_is_recorded_not_raised(tmp_path: Path) -> None:
+    def down(url: str) -> bytes:
+        raise OSError("network unreachable")
+
+    result = RentFetcher(tmp_path, down, delay=0).run()
+    assert result.error == "weekly rents: network unreachable; vacancy rates: network unreachable"
+    assert result.summary().startswith("Failed")
+    state = json.loads((tmp_path / ".fetch-state.json").read_text())["sqm"]
+    assert state["last_check"] and state["last_success"] is None and "network unreachable" in state["last_error"]
+    assert not (tmp_path / "sqm").exists()
+
+
+def test_a_damaged_file_is_read_again_in_full(tmp_path: Path, sqm_site) -> None:
+    RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    (tmp_path / "sqm" / "vacancy.json").write_text('{"regions": {"SYD": {"rows": "oops"}}}')
+    sqm_site.calls.clear()
+    result = RentFetcher(tmp_path, sqm_site.get, delay=0).run()
+    assert result.vacancy == list(sqm.VACANCY_REGIONS) and result.rents == []
+    assert len(sqm_site.calls) == 1 + len(sqm.VACANCY_REGIONS)
+    assert set(load_sqm(tmp_path)[1]) == set(sqm.VACANCY_REGIONS)
+
+
+def test_rows_are_written_one_to_a_line() -> None:
+    body = {"source": "x", "regions": {"SYD": {"rows": [["2026-12-01", 1.5, None], ["2026-12-08", 2, 3]]}}, "none": {}}
+    text = fetch._json_rows(body)
+    assert json.loads(text) == body
+    assert '\n    ["2026-12-01", 1.5, null],\n    ["2026-12-08", 2, 3]\n' in text
+
+
+def test_scheduler_checks_rents_every_twelve_hours(tmp_path: Path, site: FakeSite, sqm_site) -> None:
+    def get(url: str) -> bytes:
+        return sqm_site.get(url) if url.startswith(sqm.SITE) else site.get(url)
+
+    clock = [datetime.now(timezone.utc)]
+    changes: list[bool] = []
+    sched = Scheduler(tmp_path, interval=7 * 24 * 3600, get=get, delay=0, clock=lambda: clock[0],
+                      on_change=lambda: changes.append(True))
+    assert sched.rents_due() and sched.next_rents_check() is None
+    sched.run_once(force=False)  # nothing has been checked yet, so both are due
+    assert sched.last.saved == ["2026-10", "2026-11"] and sched.last_rents.rents == list(sqm.RENT_REGIONS)
+    assert changes == [True] and not sched.due()
+    last = datetime.fromisoformat(json.loads((tmp_path / ".fetch-state.json").read_text())["sqm"]["last_check"])
+    assert datetime.fromisoformat(sched.next_rents_check()) == last + timedelta(hours=12)
+
+    clock[0] += timedelta(hours=13)
+    assert sched.rents_due() and not sched.releases_due()
+    site.calls.clear()
+    sqm_site.advance()
+    sched.run_once(force=False)
+    assert site.calls == []  # Cotality was not due
+    assert sched.last_rents.rents == list(sqm.RENT_REGIONS) and changes == [True, True]
+
+    off = Scheduler(tmp_path, get=get, delay=0, rents=False)
+    assert not off.rents_due() and off.next_rents_check() is None

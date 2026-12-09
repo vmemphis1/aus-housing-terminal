@@ -109,10 +109,11 @@ def test_resolve_type(text: str, ptype: str) -> None:
     assert resolve_type(text) == ptype
 
 
-def test_fetch_command_writes_to_private_data(run_cli, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_command_writes_to_private_data(run_cli, monkeypatch: pytest.MonkeyPatch, sqm_site) -> None:
     from aht import fetch
 
     seen: list[Path] = []
+    rent_fetcher = fetch.RentFetcher
 
     class FakeFetcher:
         def __init__(self, data_dir: Path, progress=None, **kwargs) -> None:
@@ -125,11 +126,20 @@ def test_fetch_command_writes_to_private_data(run_cli, monkeypatch: pytest.Monke
             return fetch.FetchResult(started="now", saved=["2026-11"], articles_read=2)
 
     monkeypatch.setattr(fetch, "Fetcher", FakeFetcher)
+    monkeypatch.setattr(fetch, "RentFetcher", lambda path, **kw: rent_fetcher(path, sqm_site.get, delay=0, **kw))
     code, out = run_cli("fetch")
     assert code == 0
     assert seen == [Path.cwd() / "private-data"]
     assert out.count("Reading articles") == 1
     assert "1 new release (2026-11)" in out
+    assert out.count("Reading SQM Research weekly rents") == 1 and "Reading SQM Research vacancy rates" in out
+    assert "Rents updated to the week ending 4 Dec 2026 (10 regions)" in out
+    assert (Path.cwd() / "private-data" / "sqm" / "weekly-rents.json").is_file()
+
+    sqm_site.down = set(sqm_site.down) | {"SYD"}
+    code, out = run_cli("fetch")
+    assert code == 1
+    assert "1 new release (2026-11)" in out and "error: weekly rents: 404 for" in out
 
 
 def test_serve_and_fetch_are_listed_in_help(capsys: pytest.CaptureFixture[str]) -> None:
@@ -137,3 +147,27 @@ def test_serve_and_fetch_are_listed_in_help(capsys: pytest.CaptureFixture[str]) 
         main(["--help"])
     out = capsys.readouterr().out
     assert "serve" in out and "fetch" in out
+
+
+def test_views_show_sqm_figures(run_cli, sqm_data: Path) -> None:
+    code, out = run_cli("--data-dir", str(sqm_data), "city", "syd")
+    assert code == 0
+    assert "Weekly asking rents" in out and "SQM Research rents to week ending 4 Dec 2026, vacancy to Oct 2026" in out
+    code, out = run_cli("--data-dir", str(sqm_data), "city", "rnsw")
+    assert code == 0 and "Median weekly rent" in out and "Weekly asking rents" not in out
+    code, out = run_cli("--data-dir", str(sqm_data), "valuation", width=200)
+    assert code == 0 and "From SQM Research: weekly asking rents to 4 Dec 2026" in out
+    code, out = run_cli("--data-dir", str(sqm_data), "data", width=160)
+    assert code == 0
+    assert "SQM Research · 10 regions · 1 Jan 2022 to week ending 4 Dec 2026" in out
+    assert "SQM Research · 9 regions · Jan 2022 to Oct 2026" in out
+    code, out = run_cli("--data-dir", str(sqm_data), "data", "validate")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("width", [80, 100, 140])
+@pytest.mark.parametrize("command", [["city", "syd"], ["city", "cap"], ["valuation"]])
+def test_output_with_sqm_figures_fits_the_terminal(run_cli, sqm_data: Path, command: list[str], width: int) -> None:
+    code, out = run_cli("--data-dir", str(sqm_data), *command, width=width)
+    assert code == 0
+    assert max(len(line) for line in out.splitlines()) <= width

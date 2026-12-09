@@ -69,14 +69,14 @@ and prices move a further $\text{gradient} \times \text{months} / 2$ percent bef
 | --- | --- |
 | Yield % | Latest gross rental yield for dwellings. |
 | Yield Δ 12m | Change in the gross yield over twelve releases. Yields rise when values fall against rents. |
-| Rent growth % | Annual change in the median dwelling rent from the latest rental review. |
+| Rent growth % | Annual change in the weekly dwelling rent. Where SQM Research covers the region, its latest asking rent against the same week a year earlier; elsewhere, the latest rental review. |
 | Value − rent | Annual value growth minus annual rent growth, in percentage points. A deeply negative gap means rents are outpacing values, which pushes yields up. |
 | House − unit grad. | House gradient minus unit gradient. It shows which segment is leading. |
 | Unit/house vs avg | Median unit value as a share of the median house value, compared with its own average across the releases on file. |
-| Vacancy % | Latest rental vacancy rate. |
-| Vacancy Δ | Change in vacancy since the first quarter on file. Rising vacancy usually means less pressure on rents. |
+| Vacancy % | Latest rental vacancy rate: SQM Research's monthly rate where it covers the region, else the latest rental review. |
+| Vacancy Δ 12m | Change in the vacancy rate over twelve months, in percentage points. Rising vacancy usually means less pressure on rents. |
 
-A figure from an older rental review is labelled with its quarter, for example `+4.2 (Mar)`.
+A figure from an older rental review is labelled with its quarter, for example `+4.2 (Mar)`. SQM Research's figures are always the latest available, so they carry no label.
 
 ## 7. Checks
 

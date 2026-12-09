@@ -2,7 +2,7 @@
 
 `aht` reads plain JSON files from a data folder. There is one file per monthly index release and one file per quarterly rental review.
 
-`aht serve` and `aht fetch` write the release files for you from Cotality's published PDFs (see the README). You only need to write files by hand for rental reviews, for the two early releases that are scanned images, or if you would rather not fetch.
+`aht serve` and `aht fetch` write the release files for you from Cotality's published PDFs, and SQM Research's weekly rents and vacancy rates into `sqm/` (see the README). You only need to write files by hand for rental reviews, for the two early releases that are scanned images, or if you would rather not fetch.
 
 ```
 private-data/
@@ -10,9 +10,12 @@ private-data/
 ├── releases/
 │   ├── 2026-09.json
 │   └── 2026-10.json
-└── rents/
-    ├── 2026-06.json
-    └── 2026-09.json
+├── rents/
+│   ├── 2026-06.json
+│   └── 2026-09.json
+└── sqm/                   written by the fetcher from SQM Research's website
+    ├── weekly-rents.json
+    └── vacancy.json
 ```
 
 ## Where the terminal looks
@@ -85,7 +88,52 @@ Name each file after the last month of the quarter (`rents/2026-09.json`).
 | `a` | Change in rent over the year, % |
 | `vacancy` | Rental vacancy rate, % |
 
-The rental review covers the eight capitals and the combined capitals, combined regionals and national figures.
+The rental review covers the eight capitals and the combined capitals, combined regionals and national figures. Where the SQM Research files cover a region, the app uses them instead.
+
+## SQM Research files
+
+The fetcher writes these two files. It replaces each region's history with SQM's latest every time the region's page has something new, so there is no need to edit them. If one is damaged, the next check rebuilds it. The figures below are made up.
+
+`sqm/weekly-rents.json` holds one row per weekly reading, oldest first. SQM dates its readings the 1st, 8th, 15th and 22nd of each month, and `week_ending` is the week its table gives for the latest one.
+
+```json
+{
+  "source": "SQM Research weekly rents: median advertised rents, $ a week",
+  "columns": ["date", "houses", "units", "dwellings"],
+  "regions": {
+    "SYD": {
+      "page": "https://sqmresearch.com.au/property/weekly-rents?region=nsw-Sydney&type=c",
+      "week_ending": "2026-12-04",
+      "rows": [
+        ["2026-11-22", 1150.0, 735.5, 905.25],
+        ["2026-12-01", 1160.0, 740.0, 910.0]
+      ],
+      "fetched": "2026-12-05T01:00:00+00:00"
+    }
+  }
+}
+```
+
+`sqm/vacancy.json` holds one row per month: the vacancy rate in % and the number of rental listings vacant for three weeks or more.
+
+```json
+{
+  "source": "SQM Research residential vacancy rates, % of rental stock, monthly",
+  "columns": ["month", "rate", "vacancies"],
+  "regions": {
+    "SYD": {
+      "page": "https://sqmresearch.com.au/property/vacancy-rates?region=nsw-Sydney&type=c",
+      "rows": [
+        ["2026-09", 1.8, 13500],
+        ["2026-10", 1.9, 13900]
+      ],
+      "fetched": "2026-12-05T01:00:00+00:00"
+    }
+  }
+}
+```
+
+Weekly rents cover `SYD`, `MEL`, `BNE`, `ADL`, `PER`, `HOB`, `DRW`, `CBR`, `CAP` (SQM's capital city average) and `AUS`. Vacancy rates cover the same regions except `CAP`. A figure SQM does not publish is `null`. `aht data validate` checks these files too.
 
 ## Region codes
 

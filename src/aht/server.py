@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, model
+from . import __version__, model, sqm
 from .data import DataError, Dataset, demo_dir, load
-from .fetch import Scheduler, load_state
-from .regions import PROPERTY_TYPES, REGIONS
+from .fetch import RENTS_HOURS, Scheduler, load_state
+from .regions import CODES, PROPERTY_TYPES, REGIONS
 from .views import Context
 
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/app.css": "app.css",
@@ -64,7 +64,8 @@ class App:
     # ------------------------------------------------------------------ data
 
     def _files(self) -> list[Path]:
-        return sorted([*self.data_dir.glob("releases/*.json"), *self.data_dir.glob("rents/*.json")])
+        return sorted([*self.data_dir.glob("releases/*.json"), *self.data_dir.glob("rents/*.json"),
+                       *self.data_dir.glob("sqm/*.json")])
 
     def has_own_data(self) -> bool:
         return any(self.data_dir.glob("releases/*.json"))
@@ -122,6 +123,7 @@ class App:
                 if label not in months:
                     gaps.append(label)
         sched = self.scheduler
+        weekly, vacancy = ds.weekly_rents, ds.vacancy
         return _clean({
             "version": __version__,
             "data": {
@@ -129,6 +131,19 @@ class App:
                 "waiting_for_first_fetch": not self.has_own_data(), "latest": ds.latest,
                 "releases": releases, "gaps": gaps,
                 "rents": [{"as_at": q.as_at, "source": q.source} for q in ds.rents],
+                "sqm": {
+                    "rents": {
+                        "as_at": max((w.as_at for w in weekly.values() if w.as_at), default=None),
+                        "first": min((w.dates[0] for w in weekly.values() if w.dates), default=None),
+                        "regions": [c for c in CODES if c in weekly and weekly[c].dates],
+                    } if any(w.dates for w in weekly.values()) else None,
+                    "vacancy": {
+                        "as_at": max(rows[-1][0] for rows in vacancy.values() if rows),
+                        "first": min(rows[0][0] for rows in vacancy.values() if rows),
+                        "regions": [c for c in CODES if vacancy.get(c)],
+                    } if any(vacancy.values()) else None,
+                    "covers": {"rents": list(sqm.RENT_REGIONS), "vacancy": list(sqm.VACANCY_REGIONS)},
+                },
                 "error": self._error,
             },
             "fetch": {
@@ -141,6 +156,12 @@ class App:
                 "last_error": state.get("last_error"), "last_result": state.get("last_result"),
                 "articles_known": len(state["articles"]),
                 "pdfs": pdfs,
+                "rents": {
+                    "enabled": bool(sched and sched.rents),
+                    "every_hours": RENTS_HOURS,
+                    "next_check": sched.next_rents_check() if sched else None,
+                    **{k: state["sqm"].get(k) for k in ("last_check", "last_success", "last_error", "last_result")},
+                },
             },
             "regions": [{"code": r.code, "name": r.name, "group": r.group} for r in REGIONS],
             "phases": list(model.PHASES), "eps": model.EPS,
@@ -173,8 +194,8 @@ class App:
             entry = {
                 "median": {t: model.release_series(ds.releases, code, t, "median") for t in PROPERTY_TYPES},
                 "yield": {t: model.release_series(ds.releases, code, t, "yield") for t in PROPERTY_TYPES},
-                "rent": {t: model.rent_series(ds.rents, code, t) for t in PROPERTY_TYPES},
-                "vacancy": [(q.as_at, v) for q in ds.rents if (v := q.vacancy(code)) is not None],
+                "rent": {t: model.rent_series(ds, code, t) for t in PROPERTY_TYPES},
+                "vacancy": model.vacancy_series(ds, code),
             }
             out[code] = entry
         return _clean(out)
@@ -268,6 +289,7 @@ def serve(data_dir: Path, host: str = "127.0.0.1", port: int = 8050, fetch: bool
     if app.scheduler:
         app.scheduler.start()
         echo(f"checking Cotality for new releases. Schedule: {app.scheduler.current_interval()[1]}")
+        echo(f"checking SQM Research for weekly rents and vacancy rates every {RENTS_HOURS} hours")
     else:
         echo("automatic fetching is off")
     if host not in ("127.0.0.1", "localhost", "::1"):
