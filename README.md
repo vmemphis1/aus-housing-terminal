@@ -11,16 +11,16 @@
 ![Market overview](docs/images/overview.png)
 
 > [!NOTE]
-> Every screenshot uses the bundled **demo data, which is synthetic**. This repository contains no Cotality figures. Real figures are downloaded to a git-ignored folder on your machine. See [Where the data comes from](#where-the-data-comes-from).
+> Every screenshot uses the bundled **demo data, which is synthetic**. This repository contains no Cotality or SQM Research figures. Real figures are downloaded to a git-ignored folder on your machine. See [Where the data comes from](#where-the-data-comes-from).
 
 ## Features
 
 - **Web app** (`aht serve`) with interactive charts, light and dark themes, and a table view behind every chart.
-- **Automatic updates.** The app checks Cotality's website on a schedule that follows its release cycle (every three hours in the first week of a month until the new release is in, daily otherwise), downloads each new Home Value Index PDF and reads the figures out of it. No typing in numbers.
+- **Automatic updates.** The app checks Cotality's website on a schedule that follows its release cycle (every three hours in the first week of a month until the new release is in, daily otherwise), downloads each new Home Value Index PDF and reads the figures out of it. Weekly asking rents and monthly vacancy rates for the capitals and Australia come from SQM Research's website, checked every 12 hours. No typing in numbers.
 - **Market overview** of every capital, the combined indices and the rest of each state: phase, gradient, acceleration, months until the trend turns, momentum surprise, revisions and distance from the high.
 - **City detail** with the index level, gradient and acceleration charts, past turning points and two-month warnings.
 - **Residuals**: momentum surprises and revisions to first prints.
-- **Prices and rents**: median house, unit and dwelling values, gross yields, weekly rents and vacancy.
+- **Prices and rents**: median house, unit and dwelling values, gross yields, weekly asking rents and vacancy rates.
 - **Momentum map** with every region on one gradient-against-acceleration chart and a six-month trail.
 - **Valuation table**: yields, value growth against rent growth, the house–unit spread and the unit/house price ratio.
 - **CSV and JSON export**, SVG screenshots and a data validator.
@@ -41,7 +41,7 @@ Or with pip: `pip install git+https://github.com/vmemphis1/aus-housing-terminal.
 aht serve --open
 ```
 
-This starts the web app at <http://localhost:8050> and opens it in your browser. On the first run it downloads every Home Value Index release Cotality has published since September 2025, which takes a minute or two; until then you see the demo data. After that, while it is running, it checks every three hours in the first week of each month until that month's release is in, and once a day the rest of the time. The figures are saved in `./private-data`.
+This starts the web app at <http://localhost:8050> and opens it in your browser. On the first run it downloads every Home Value Index release Cotality has published since September 2025, which takes a minute or two; until then you see the demo data. After that, while it is running, it checks every three hours in the first week of each month until that month's release is in, and once a day the rest of the time. It also reads SQM Research's weekly rents and vacancy rates, and checks them again every 12 hours. The figures are saved in `./private-data`.
 
 To fetch without starting the app, for example from a daily cron job:
 
@@ -93,8 +93,8 @@ Markets tend to travel clockwise around the map: rising, top forming, falling, b
 
 | Command | What it does |
 | --- | --- |
-| `aht serve` | Runs the web app and fetches new releases automatically. `--open`, `--port N`, `--interval HOURS` (fixed interval instead of the release-cycle schedule), `--no-fetch`, `--host` |
-| `aht fetch` | Downloads and parses any new Cotality releases now |
+| `aht serve` | Runs the web app and fetches new releases, rents and vacancy rates automatically. `--open`, `--port N`, `--interval HOURS` (fixed interval for Cotality instead of the release-cycle schedule), `--no-fetch`, `--host` |
+| `aht fetch` | Downloads any new Cotality releases and SQM Research rents and vacancy rates now |
 | `aht` or `aht overview` | Every region's phase and momentum |
 | `aht city REGION` | One region in detail. `-s momentum\|residuals\|prices\|recent` shows one part |
 | `aht map` | Gradient against acceleration for every region. `--region` adds a trail |
@@ -121,12 +121,25 @@ What has been read is remembered in `private-data/.fetch-state.json`, so later c
 Some things still need a person:
 
 - **Two early releases (August and September 2025) are scanned images** with no text to read. The Data screen flags them. To include those months, fill them in by hand as below.
-- **Rents and vacancy rates** come from Cotality's Quarterly Rental Review, which is only available through a sign-up form, so it is not downloaded. Without it the rent columns on the Valuation screen stay empty. Add a quarter by hand as below.
+- **Rents and vacancy rates outside the capitals.** SQM Research (below) covers the capitals, the capital city average and Australia. For the other rows, add Cotality's Quarterly Rental Review by hand as below. It is only available through a sign-up form, so it is not downloaded.
 - **If Cotality changes its website or PDF layout,** a check reports the problem on the Data screen and in `aht fetch`, and nothing is saved until the parser is updated.
+
+### Rents and vacancy rates
+
+[SQM Research](https://sqmresearch.com.au) publishes weekly asking rents and monthly rental vacancy rates on its website. `aht serve` and `aht fetch` read them from:
+
+- the **weekly rents** pages: the median advertised rent for houses, units and all dwellings ("combined") in each of the eight capitals, the capital city average and Australia, every week since August 2009, and
+- the **vacancy rates** pages: the share of rental stock advertised for three weeks or more, each month since January 2005, for each capital and Australia.
+
+They are saved to `private-data/sqm/weekly-rents.json` and `private-data/sqm/vacancy.json`. While `aht serve` is running it checks every 12 hours. A check reads Sydney's page first and reads the other pages only if Sydney has a newer reading than the saved files, so a check that finds nothing new reads two pages. The **Data** screen shows the last check and what it found.
+
+Where SQM Research covers a region, its figures are used for the rent tile, the rent and vacancy charts and the Valuation columns. Rent growth is the latest week against the same week a year earlier, and the vacancy change is over twelve months. Other regions use rental review files, if you add them.
+
+SQM's figures are asking rents: the median of rents in advertisements, not of signed leases. They will differ from the rents in Cotality's rental review.
 
 ### Adding figures by hand
 
-The app reads one JSON file per monthly release and one per quarterly rental review. It looks for them in this order:
+The app reads one JSON file per monthly release and one per quarterly rental review, plus the SQM Research files the fetcher writes. It looks for them in this order:
 
 1. `--data-dir DIR`
 2. the `AHT_DATA_DIR` environment variable
@@ -143,7 +156,7 @@ The web app picks up new or changed files straight away. The full schema is in [
 
 ### Keep the figures private
 
-Cotality's figures are proprietary. They are saved only in `private-data/`, which is in `.gitignore`. The web server listens on `127.0.0.1` by default, so only your own machine can reach it. Do not publish the folder, commit it, or put the server on the internet.
+Cotality's and SQM Research's figures are proprietary. They are saved only in `private-data/`, which is in `.gitignore`. The web server listens on `127.0.0.1` by default, so only your own machine can reach it. Do not publish the folder, commit it, or put the server on the internet.
 
 ## How it works
 
@@ -173,7 +186,7 @@ ruff check .
 
 ## Disclaimer
 
-This project is not affiliated with or endorsed by Cotality. It reads Cotality's public media releases for personal analysis; check Cotality's terms of use before using the figures for anything else. It is a personal analysis tool, not financial advice. Projections describe the current curvature of the data and are not forecasts.
+This project is not affiliated with or endorsed by Cotality or SQM Research. It reads Cotality's public media releases and SQM Research's public rents and vacancy pages for personal analysis. SQM Research's website says its data is for personal reference only. Check each provider's terms of use before using the figures for anything else. It is a personal analysis tool, not financial advice. Projections describe the current curvature of the data and are not forecasts.
 
 ## Licence
 

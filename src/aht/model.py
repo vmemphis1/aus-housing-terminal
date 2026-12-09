@@ -22,13 +22,14 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from .data import Dataset, Release, RentQuarter
+from .data import Dataset, Release
 from .regions import REGIONS
 
 WINDOW = 6          # months in the trailing quadratic fit
 EPS = 0.03          # dead-band on acceleration (% per month per month)
 SMOOTH = 0.004      # weight on month-to-month change in growth when reconciling
 HALF_LIFE = 4       # months: newer releases outweigh older first prints
+RENT_YEARS = 3      # years of rents and vacancy rates in the charts
 
 PHASES = ("Rising", "Top forming", "Falling", "Bottom forming")
 
@@ -250,25 +251,55 @@ def analyse(releases: list[Release], ptype: str = "dwellings") -> dict[str, list
     return {"series": series, "signals": signals, "turns": turns}
 
 
+def rent_figures(dataset: Dataset, region: str) -> dict[str, Any]:
+    """The latest weekly rents and their annual change for one region.
+
+    SQM Research's weekly asking rents where they cover the region (``rent_src`` "sqm"),
+    otherwise the newest rental review file that has each figure ("review").
+    """
+    weekly = dataset.weekly_rents.get(region)
+    if weekly is not None and weekly.latest("dwellings") is not None:
+        at, annual = weekly.as_at, weekly.change("dwellings", 12)
+        return {"rent": weekly.latest("dwellings"), "rent_at": at,
+                "H_rent": weekly.latest("houses"), "U_rent": weekly.latest("units"), "HU_rent_at": at,
+                "rent_a": None if annual is None else fixed(annual, 1), "rent_a_at": at, "rent_src": "sqm"}
+
+    def last(ptype: str, name: str) -> tuple[float, str] | None:
+        for q in reversed(dataset.rents):
+            v = q.get(region, ptype, name)
+            if v is not None:
+                return v, q.as_at
+        return None
+
+    rent, h_rent, u_rent, rent_a = (last("dwellings", "rent"), last("houses", "rent"), last("units", "rent"),
+                                    last("dwellings", "a"))
+    return {"rent": rent[0] if rent else None, "rent_at": rent[1] if rent else None,
+            "H_rent": h_rent[0] if h_rent else None, "U_rent": u_rent[0] if u_rent else None,
+            "HU_rent_at": (h_rent or u_rent or (None, None))[1],
+            "rent_a": rent_a[0] if rent_a else None, "rent_a_at": rent_a[1] if rent_a else None,
+            "rent_src": "review" if rent or h_rent or u_rent or rent_a else None}
+
+
+def vacancy_figures(dataset: Dataset, region: str) -> dict[str, Any]:
+    """The latest vacancy rate for one region and its change over twelve months, in % points, to one decimal place."""
+    series = vacancy_series(dataset, region, years=None)
+    if not series:
+        return {"vac": None, "vac_at": None, "vac_chg": None, "vac_src": None}
+    at, value = series[-1]
+    year_ago = dict(series).get(month_label(month_index(at) - 12))
+    return {"vac": fixed(value, 1), "vac_at": at, "vac_chg": None if year_ago is None else fixed(value - year_ago, 1),
+            "vac_src": "sqm" if dataset.vacancy.get(region) else "review"}
+
+
+def _years_before(label: str, years: int) -> str:
+    """The same day (YYYY-MM-DD) or month (YYYY-MM) ``years`` years earlier, for comparing labels as text."""
+    return f"{int(label[:4]) - years:04d}{label[4:]}"
+
+
 def valuation(dataset: Dataset, by_type: dict[str, dict[str, list[dict[str, Any]]]]) -> list[dict[str, Any]]:
     """Price-versus-rent and house-versus-unit residuals, one row per region."""
     by_month = {r.as_at: r for r in dataset.releases}
-    rents = dataset.rents
     out: list[dict[str, Any]] = []
-
-    def last_rent(region: str, getter) -> tuple[float, str] | None:
-        for q in reversed(rents):
-            v = getter(q, region)
-            if v is not None:
-                return v, q.as_at
-        return None
-
-    def first_rent(region: str, getter) -> tuple[float, str] | None:
-        for q in rents:
-            v = getter(q, region)
-            if v is not None:
-                return v, q.as_at
-        return None
 
     def signal(ptype: str, code: str) -> dict[str, Any] | None:
         return next((s for s in by_type.get(ptype, {}).get("signals", []) if s["region"] == code), None)
@@ -287,15 +318,11 @@ def valuation(dataset: Dataset, by_type: dict[str, dict[str, list[dict[str, Any]
                 ratios.append(u / h)
         ratio = ratios[-1] if ratios else None
         avg = sum(ratios) / len(ratios) if ratios else None
-        rent_a = last_rent(code, lambda q, c: q.get(c, "dwellings", "a"))
-        rent = last_rent(code, lambda q, c: q.get(c, "dwellings", "rent"))
-        h_rent = last_rent(code, lambda q, c: q.get(c, "houses", "rent"))
-        u_rent = last_rent(code, lambda q, c: q.get(c, "units", "rent"))
-        vac = last_rent(code, lambda q, c: q.vacancy(c))
-        vac0 = first_rent(code, lambda q, c: q.vacancy(c))
+        rents = rent_figures(dataset, code)
         d_y = latest.get(code, "dwellings", "yield")
         d_y_ago = year_ago.get(code, "dwellings", "yield") if year_ago else None
         value_a = latest.get(code, "dwellings", "a")
+        rent_a = rents["rent_a"]
         hs, us = signal("houses", code), signal("units", code)
         out.append({
             "region": code, "name": reg.name, "group": reg.group, "month": latest.as_at,
@@ -304,18 +331,13 @@ def valuation(dataset: Dataset, by_type: dict[str, dict[str, list[dict[str, Any]
             "H_a": latest.get(code, "houses", "a"), "U_a": latest.get(code, "units", "a"),
             "D_y": d_y, "H_y": latest.get(code, "houses", "yield"), "U_y": latest.get(code, "units", "yield"),
             "yield_chg": None if d_y is None or d_y_ago is None else fixed(d_y - d_y_ago, 1),
-            "rent": rent[0] if rent else None, "rent_at": rent[1] if rent else None,
-            "H_rent": h_rent[0] if h_rent else None, "U_rent": u_rent[0] if u_rent else None,
-            "HU_rent_at": (h_rent or u_rent or (None, None))[1],
-            "rent_a": rent_a[0] if rent_a else None, "rent_a_at": rent_a[1] if rent_a else None,
-            "gap": fixed(value_a - rent_a[0], 1) if rent_a and value_a is not None else None,
+            **rents,
+            "gap": fixed(value_a - rent_a, 1) if rent_a is not None and value_a is not None else None,
             "hu_spread": (fixed(hs["gradient"] - us["gradient"], 2)
                           if hs and us and hs["gradient"] is not None and us["gradient"] is not None else None),
             "ratio": fixed(ratio, 3) if ratio is not None else None,
             "ratio_dev": fixed(100 * (ratio / avg - 1), 1) if ratio is not None and avg else None,
-            "vac": vac[0] if vac else None, "vac_at": vac[1] if vac else None,
-            "vac_chg": fixed(vac[0] - vac0[0], 1) if vac and vac0 and vac[1] != vac0[1] else None,
-            "vac_from": vac0[1] if vac0 else None,
+            **vacancy_figures(dataset, code),
         })
     return out
 
@@ -325,8 +347,22 @@ def run(dataset: Dataset) -> dict[str, Any]:
     return {"types": by_type, "valuation": valuation(dataset, by_type)}
 
 
-def rent_series(rents: list[RentQuarter], region: str, ptype: str) -> list[tuple[str, float]]:
-    return [(q.as_at, v) for q in rents if (v := q.get(region, ptype, "rent")) is not None]
+def rent_series(dataset: Dataset, region: str, ptype: str, years: int | None = RENT_YEARS) -> list[tuple[str, float]]:
+    """Weekly asking rents from SQM Research where they cover the region, else the rental reviews' quarterly rents.
+
+    ``years`` keeps only the latest years of readings; None keeps them all.
+    """
+    weekly = dataset.weekly_rents.get(region)
+    if weekly is not None and weekly.latest_date:
+        return weekly.series(ptype, _years_before(weekly.latest_date, years) if years else None)
+    series = [(q.as_at, v) for q in dataset.rents if (v := q.get(region, ptype, "rent")) is not None]
+    return [p for p in series if p[0] >= _years_before(series[-1][0], years)] if years and series else series
+
+
+def vacancy_series(dataset: Dataset, region: str, years: int | None = RENT_YEARS) -> list[tuple[str, float]]:
+    """Monthly vacancy rates from SQM Research where they cover the region, else the rental reviews' quarterly ones."""
+    series = dataset.vacancy.get(region) or [(q.as_at, v) for q in dataset.rents if (v := q.vacancy(region)) is not None]
+    return [p for p in series if p[0] >= _years_before(series[-1][0], years)] if years and series else list(series)
 
 
 def release_series(releases: list[Release], region: str, ptype: str, name: str) -> list[tuple[str, float]]:

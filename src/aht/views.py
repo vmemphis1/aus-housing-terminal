@@ -8,6 +8,7 @@ from typing import Any
 
 from rich import box
 from rich.console import Group, RenderableType
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -30,12 +31,15 @@ from .theme import (
     UNITS,
     UP,
     coloured,
+    day_long,
     money,
     month_long,
     phase_text,
     plain,
     quarter,
+    rent_when,
     signed,
+    vacancy_when,
 )
 
 GROUP_ORDER = {"Capital": 0, "Aggregate": 1, "Regional": 2}
@@ -379,22 +383,25 @@ def prices_and_rents(ctx: Context, region: Region) -> RenderableType | None:
         return None
     width = ctx.width
     newest = max((q.as_at for q in ctx.dataset.rents), default=None)
+    fresh = v["rent_src"] == "sqm" or v["rent_at"] == newest
     if v["rent"] is None:
         rent_note = "Not covered"
-    elif v["rent_at"] == newest and v["rent_a"] is not None:
+    elif fresh and v["rent_a"] is not None:
         rent_note = f"{signed(v['rent_a'], 1)}% in 12m"
     else:
-        rent_note = quarter(v["rent_at"])
+        rent_note = rent_when(v["rent_at"], v["rent_src"])
     cards = [
         ("Median house", big(money(v["H_med"])), f"{signed(v['H_a'], 1)}% in 12m"),
         ("Median unit", big(money(v["U_med"])), f"{signed(v['U_a'], 1)}% in 12m"),
         ("Median dwelling", big(money(v["D_med"])), f"{signed(v['D_a'], 1)}% in 12m"),
-        ("Weekly rent", big("—" if v["rent"] is None else f"${v['rent']:.0f}"), rent_note),
+        ("Weekly rent", big("—" if v["rent"] is None else f"${model.fixed(v['rent'], 0):.0f}"), rent_note),
         ("Gross yield", big(plain(v["D_y"], 1, "%")), f"{signed(v['yield_chg'], 1)} pts in 12m"),
-        ("Rental vacancy", big(plain(v["vac"], 1, "%")), "Not covered" if v["vac"] is None else quarter(v["vac_at"])),
+        ("Rental vacancy", big(plain(v["vac"], 1, "%")),
+         "Not covered" if v["vac"] is None else vacancy_when(v["vac_at"], v["vac_src"])),
     ]
-    releases, rents = ctx.dataset.releases, ctx.dataset.rents
+    releases = ctx.dataset.releases
     code = region.code
+    weekly = v["rent_src"] == "sqm"
     types = (("dwellings", DWELLINGS), ("units", UNITS), ("houses", HOUSES))
     height = 10
 
@@ -409,24 +416,29 @@ def prices_and_rents(ctx: Context, region: Region) -> RenderableType | None:
         return panel(_lines(time_chart(spec, w, height) + [key()]), ttl)
 
     def rent_chart(w: int, ttl: str) -> Panel:
-        data = {t: dict(model.rent_series(rents, code, t)) for t, _ in types}
-        months = sorted(set().union(*[d.keys() for d in data.values()]))
-        if not months:
-            body = [Text("$ a week", style=MUTED), Text("Not covered by the rental review", style=MUTED)]
+        data = {t: dict(model.rent_series(ctx.dataset, code, t)) for t, _ in types}
+        dates = sorted(set().union(*[d.keys() for d in data.values()]))
+        if not dates:
+            body = [Text("$ a week", style=MUTED), Text("Not covered by SQM Research or a rental review", style=MUTED)]
             return panel(_lines(body + [Text("") for _ in range(height - 1)]), ttl)
-        series = [Series([data[t].get(m) for m in months], style) for t, style in types]
-        spec = ChartSpec(months, series, y_format=lambda val: f"${val:g}", zero_line=False,
-                         unit="$ a week, quarterly")
+        series = [Series([data[t].get(d) for d in dates], style) for t, style in types]
+        spec = ChartSpec(dates, series, y_format=lambda val: f"${val:g}", zero_line=False,
+                         unit="$ a week, SQM Research" if weekly else "$ a week, quarterly")
         return panel(_lines(time_chart(spec, w, height) + [key()]), ttl)
 
+    heading = Text("  Prices and rents", style="bold")
+    sqm_notes = ([f"rents to week ending {day_long(v['rent_at'])}"] if weekly else []) + (
+        [f"vacancy to {month_long(v['vac_at'])}"] if v["vac_src"] == "sqm" else [])
+    if sqm_notes:
+        heading.append("  SQM Research " + ", ".join(sqm_notes), style=MUTED)
     return Group(
         Text(""),
-        Text("  Prices and rents", style="bold"),
+        heading,
         tiles(width, cards),
         side_by_side(width,
                      ("Median values", lambda w, t: lines_chart(w, t, "median", money, "$")),
                      ("Gross rental yields", lambda w, t: lines_chart(w, t, "yield", lambda val: f"{val:g}%", "%")),
-                     ("Median weekly rent", rent_chart)),
+                     ("Weekly asking rents" if weekly else "Median weekly rent", rent_chart)),
     )
 
 
@@ -454,15 +466,16 @@ def valuation(ctx: Context) -> RenderableType:
     rows = sorted(ctx.valuation(), key=lambda r: GROUP_ORDER[r["group"]])
     newest = max((q.as_at for q in ctx.dataset.rents), default=None)
 
-    def stale(at: str | None) -> str:
-        return f" ({quarter(at)[:3]})" if at and at != newest else ""
+    def stale(at: str | None, source: str | None) -> str:
+        """Marks a rental review figure older than the newest review. SQM Research's figures are all current."""
+        return f" ({quarter(at)[:3]})" if source == "review" and at and at != newest else ""
 
     t = Table(box=box.SIMPLE_HEAD, expand=True, show_edge=False, pad_edge=False, collapse_padding=True,
               header_style=f"bold {MUTED}")
-    narrow = ctx.width < 120
+    narrow = ctx.width < 135  # the full headings need about 135 columns
     t.add_column("Region", no_wrap=True)
     full = ("Yield %", "Yield Δ 12m", "Rent growth %", "Value − rent", "House − unit grad.",
-            "Unit/house vs avg", "Vacancy %", "Vacancy Δ")
+            "Unit/house vs avg", "Vacancy %", "Vacancy Δ 12m")
     short = ("Yield", "Yld Δ", "Rent %", "Val−rent", "H−U grad", "U/H dev", "Vac %", "Vac Δ")
     for name in short if narrow else full:
         t.add_column(name, justify="right", no_wrap=True)
@@ -478,14 +491,27 @@ def valuation(ctx: Context) -> RenderableType:
             Text(r["region"] if narrow else r["name"], style="bold" if r["group"] != "Regional" else ""),
             plain(r["D_y"], 1),
             Text(signed(yc, 1), style=f"bold {PHASE_COLOR['Bottom forming']}" if yc is not None and yc >= 0.3 else ""),
-            "—" if r["rent_a"] is None else signed(r["rent_a"], 1) + stale(r["rent_a_at"]),
+            "—" if r["rent_a"] is None else signed(r["rent_a"], 1) + stale(r["rent_a_at"], r["rent_src"]),
             Text(signed(gap, 1), style=gap_style),
             Text(signed(spread, 2), style=f"bold {DOWN}" if spread is not None and abs(spread) >= 0.5 else ""),
             Text(signed(dev, 1, "%"), style=f"bold {UNITS}" if dev is not None and abs(dev) >= 3 else ""),
-            "—" if r["vac"] is None else plain(r["vac"], 1) + stale(r["vac_at"]),
+            "—" if r["vac"] is None else plain(r["vac"], 1) + stale(r["vac_at"], r["vac_src"]),
             Text(signed(vac_chg, 1), style=f"bold {DOWN}" if vac_chg is not None and vac_chg >= 0.5 else ""),
         )
-    return Group(header(ctx, "Valuation"), Text(""), t)
+    return Group(header(ctx, "Valuation"), Text(""), t, *sources_note(ctx))
+
+
+def sources_note(ctx: Context) -> list[RenderableType]:
+    """Where the rent and vacancy columns come from, when SQM Research's figures are in."""
+    ds = ctx.dataset
+    weeks = [w.as_at for w in ds.weekly_rents.values() if w.as_at]
+    months = [rows[-1][0] for rows in ds.vacancy.values() if rows]
+    if not weeks and not months:
+        return []
+    parts = ([f"weekly asking rents to {day_long(max(weeks))} (capitals, combined capitals, national)"] if weeks else []) + (
+        [f"vacancy rates to {month_long(max(months))} (capitals, national)"] if months else [])
+    text = Text(f"From SQM Research: {' and '.join(parts)}. Other rows use rental review files, if any.", style=MUTED)
+    return [Text(""), Padding(text, (0, 0, 0, 2))]
 
 
 # --------------------------------------------------------------------------- data info
@@ -504,5 +530,19 @@ def data_info(ctx: Context) -> RenderableType:
         t.add_row(f"  {ptype}", f"{len(have)} releases" + (f" from {month_long(have[0])}" if have else ""))
     t.add_row("Rental reviews", f"{len(ds.rents)} quarters" + (
         f" · {quarter(ds.rents[0].as_at)} to {quarter(ds.rents[-1].as_at)}" if ds.rents else ""))
+    weekly = {code: w for code, w in ds.weekly_rents.items() if w.dates}
+    if weekly:
+        latest = max(w.as_at for w in weekly.values() if w.as_at)
+        first = min(w.dates[0] for w in weekly.values())
+        t.add_row("Weekly rents", f"SQM Research · {len(weekly)} regions · {day_long(first)} to week ending {day_long(latest)}")
+    else:
+        t.add_row("Weekly rents", "None yet: aht fetch reads them from SQM Research")
+    vacancy = {code: rows for code, rows in ds.vacancy.items() if rows}
+    if vacancy:
+        latest = max(rows[-1][0] for rows in vacancy.values())
+        first = min(rows[0][0] for rows in vacancy.values())
+        t.add_row("Vacancy rates", f"SQM Research · {len(vacancy)} regions · {month_long(first)} to {month_long(latest)}")
+    else:
+        t.add_row("Vacancy rates", "None yet: aht fetch reads them from SQM Research")
     t.add_row("Latest source", ds.releases[-1].source or "—")
     return Group(header(ctx, "Data"), Text(""), t)

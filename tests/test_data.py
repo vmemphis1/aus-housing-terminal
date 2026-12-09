@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 
 from aht.data import (
+    VACANCY_FILE,
+    WEEKLY_RENTS_FILE,
     DataError,
+    WeeklyRents,
     demo_dir,
     load,
     release_template,
@@ -15,6 +18,8 @@ from aht.data import (
     validate_dir,
     validate_release,
     validate_rents,
+    validate_vacancy,
+    validate_weekly_rents,
 )
 
 
@@ -120,3 +125,78 @@ def test_demo_is_the_fallback() -> None:
 def test_missing_folder_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(DataError, match="not found"):
         resolve_data_dir(str(tmp_path / "nowhere"))
+
+
+# --------------------------------------------------------------------------- SQM Research files
+
+def test_weekly_rents_compare_with_the_same_week_a_year_earlier() -> None:
+    rents = WeeklyRents(["2025-12-01", "2025-12-08", "2026-11-22", "2026-12-01"],
+                        {"dwellings": [500.0, 502.0, 515.0, 520.0], "units": [None, None, None, None]},
+                        week_ending="2026-12-04")
+    assert (rents.latest_date, rents.as_at, rents.latest("dwellings")) == ("2026-12-01", "2026-12-04", 520.0)
+    assert rents.change("dwellings", 12) == 4.0
+    assert rents.change("dwellings", 1) is None  # no reading in the week up to 1 Nov 2026
+    assert rents.change("units", 12) is None and rents.change("houses", 12) is None
+    assert rents.series("dwellings", since="2026-01-01") == [("2026-11-22", 515.0), ("2026-12-01", 520.0)]
+    assert WeeklyRents(["2026-12-01"], {"dwellings": [520.0]}).as_at == "2026-12-01"
+    assert WeeklyRents([], {}).as_at is None
+
+
+def test_a_missing_week_falls_back_to_the_reading_before_it() -> None:
+    assert WeeklyRents(["2025-11-24", "2026-12-01"], {"dwellings": [500.0, 520.0]}).change("dwellings", 12) == 4.0
+    assert WeeklyRents(["2025-11-20", "2026-12-01"], {"dwellings": [500.0, 520.0]}).change("dwellings", 12) is None
+
+
+SQM_RENTS = {"regions": {"SYD": {"page": "https://example.test/syd", "week_ending": "2026-12-04",
+                                 "rows": [["2026-11-22", 700.0, 500.0, 600.0], ["2026-12-01", 710.0, None, 610.0]]}}}
+SQM_VACANCY = {"regions": {"SYD": {"rows": [["2026-09", 1.5, 1200], ["2026-10", 1.6, None]]}}}
+
+
+def test_load_reads_sqm_research_files(tmp_path: Path) -> None:
+    _write(tmp_path / "releases" / "2026-10.json", release_template("2026-10"))
+    data = load(tmp_path)
+    assert data.weekly_rents == {} and data.vacancy == {}
+    _write(tmp_path / WEEKLY_RENTS_FILE, SQM_RENTS)
+    _write(tmp_path / VACANCY_FILE, SQM_VACANCY)
+    data = load(tmp_path)
+    syd = data.weekly_rents["SYD"]
+    assert (syd.as_at, syd.latest("dwellings"), syd.latest("units")) == ("2026-12-04", 610.0, None)
+    assert data.vacancy == {"SYD": [("2026-09", 1.5), ("2026-10", 1.6)]}
+    assert validate_dir(tmp_path) == []
+
+
+def rows(*rows: list) -> dict:
+    return {"regions": {"SYD": {"rows": list(rows)}}}
+
+
+@pytest.mark.parametrize(
+    ("check", "raw", "fragment"),
+    [
+        (validate_weekly_rents, [], "'regions' must be an object"),
+        (validate_weekly_rents, {"regions": {"XYZ": {"rows": []}}}, "unknown region code 'XYZ'"),
+        (validate_weekly_rents, {"regions": {"SYD": []}}, "expected an object with a 'rows' list"),
+        (validate_weekly_rents, rows(["2026-12-01", 700, 600]), "each row must be [date, houses, units, dwellings]"),
+        (validate_weekly_rents, rows(["1 Dec 2026", 700, 500, 600]), "'1 Dec 2026' should be a date like \"2026-12-01\""),
+        (validate_weekly_rents, rows(["2026-12-08", 700, 500, 600], ["2026-12-01", 700, 500, 600]),
+         "rows must be in date order without repeats"),
+        (validate_weekly_rents, rows(["2026-12-01", 700_000, 500, 600]), "houses = 700000 should be a weekly rent"),
+        (validate_weekly_rents, rows(["2026-12-01", 700, "500", 600]), "units = '500' should be a weekly rent"),
+        (validate_weekly_rents, {"regions": {"SYD": {"week_ending": "4 Dec", "rows": []}}}, "week_ending should be a date"),
+        (validate_vacancy, rows(["2026-10-01", 1.5, 10]), "should be a month like"),
+        (validate_vacancy, rows(["2026-10", 1.5, 10], ["2026-10", 1.5, 10]), "must be in month order without repeats"),
+        (validate_vacancy, rows(["2026-10", 45, 100]), "rate = 45 should be a vacancy rate"),
+        (validate_vacancy, rows(["2026-10", 1.5, -1]), "vacancies = -1 should be a count"),
+        (validate_vacancy, rows(["2026-10", 1.5, 2.5]), "vacancies = 2.5 should be a count"),
+    ],
+)
+def test_sqm_files_are_checked(check, raw, fragment: str) -> None:
+    problems = check(raw)
+    assert any(fragment in p for p in problems), problems
+
+
+def test_a_bad_sqm_file_is_reported(tmp_path: Path) -> None:
+    _write(tmp_path / "releases" / "2026-10.json", release_template("2026-10"))
+    _write(tmp_path / VACANCY_FILE, rows(["2026-10", 45, 100]))
+    assert validate_dir(tmp_path) == ["sqm/vacancy.json: SYD 2026-10: rate = 45 should be a vacancy rate in % or null"]
+    with pytest.raises(DataError, match="vacancy.json"):
+        load(tmp_path)

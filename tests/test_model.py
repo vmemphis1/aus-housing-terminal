@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import pytest
 
 from aht import model
-from aht.data import Release
+from aht.data import Release, WeeklyRents
 from aht.regions import CODES
 
 
@@ -116,3 +117,37 @@ def test_valuation(demo) -> None:
     assert syd["D_y"] == demo.releases[-1].get("SYD", "dwellings", "yield")
     assert syd["rent"] is not None and syd["vac"] is not None
     assert rows["RNSW"]["rent"] is None and rows["RNSW"]["vac"] is None
+
+
+def test_valuation_takes_rents_and_vacancy_from_sqm_where_it_has_them(demo) -> None:
+    weekly = WeeklyRents(["2025-12-01", "2026-11-22", "2026-12-01"],
+                         {"houses": [800.0, 830.0, 840.0], "units": [600.0, 610.0, 612.0], "dwellings": [700.0, 720.0, 728.0]},
+                         week_ending="2026-12-04")
+    vacancy = [("2025-10", 1.2), ("2026-09", 1.5), ("2026-10", 1.6)]
+    data = dataclasses.replace(demo, weekly_rents={"SYD": weekly}, vacancy={"SYD": vacancy})
+    rows = {r["region"]: r for r in model.run(data)["valuation"]}
+    syd = rows["SYD"]
+    assert (syd["rent"], syd["H_rent"], syd["U_rent"]) == (728.0, 840.0, 612.0)
+    assert (syd["rent_at"], syd["HU_rent_at"], syd["rent_src"]) == ("2026-12-04", "2026-12-04", "sqm")
+    assert syd["rent_a"] == 4.0 and syd["gap"] == model.fixed(syd["D_a"] - 4.0, 1)
+    assert (syd["vac"], syd["vac_at"], syd["vac_chg"], syd["vac_src"]) == (1.6, "2026-10", 0.4, "sqm")
+
+    mel, quarter = rows["MEL"], demo.rents[-1]  # not in the SQM files, so from the demo's rental reviews
+    assert (mel["rent"], mel["rent_at"], mel["rent_src"]) == (quarter.get("MEL", "dwellings", "rent"), quarter.as_at, "review")
+    assert (mel["vac"], mel["vac_src"]) == (quarter.vacancy("MEL"), "review")
+    year_ago = next(q for q in demo.rents if q.as_at == model.month_label(model.month_index(quarter.as_at) - 12))
+    assert mel["vac_chg"] == model.fixed(quarter.vacancy("MEL") - year_ago.vacancy("MEL"), 1)
+    assert rows["RNSW"]["rent_src"] is None and rows["RNSW"]["vac_src"] is None
+
+
+def test_rent_and_vacancy_charts_cover_the_last_three_years(demo) -> None:
+    days = [f"{year}-{month:02d}-01" for year in range(2020, 2027) for month in range(1, 13)]
+    weekly = WeeklyRents(days, {"dwellings": [500.0 + i for i in range(len(days))]})
+    data = dataclasses.replace(demo, weekly_rents={"SYD": weekly}, vacancy={"SYD": [(d[:7], 1.0) for d in days]})
+    assert model.rent_series(data, "SYD", "dwellings")[0] == ("2023-12-01", 547.0)
+    assert len(model.rent_series(data, "SYD", "dwellings", years=None)) == len(days)
+    assert model.rent_series(data, "SYD", "houses") == []
+    assert model.vacancy_series(data, "SYD")[0][0] == "2023-12"
+    review = model.rent_series(data, "MEL", "dwellings")  # quarterly, from the rental reviews
+    assert review[-1] == (demo.rents[-1].as_at, demo.rents[-1].get("MEL", "dwellings", "rent"))
+    assert review[0][0] >= model.month_label(model.month_index(review[-1][0]) - 36)

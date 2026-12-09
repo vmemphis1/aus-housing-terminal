@@ -13,7 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from aht import sqm
 from aht.data import demo_dir
+from aht.fetch import RentFetcher
+from aht.regions import CODES
 from aht.server import App, make_handler
 
 
@@ -69,6 +72,8 @@ def test_status_shows_demo_data_until_the_first_fetch(served) -> None:
     assert data["data"]["latest"] == "2026-10"
     assert data["fetch"]["enabled"] is False
     assert len(data["regions"]) == 17
+    assert data["data"]["sqm"]["rents"] is None and data["data"]["sqm"]["vacancy"] is None
+    assert data["fetch"]["rents"]["enabled"] is False and data["fetch"]["rents"]["last_check"] is None
 
 
 @pytest.mark.parametrize("ptype", ["dwellings", "houses", "units"])
@@ -132,3 +137,27 @@ def test_a_broken_file_keeps_the_last_good_data(served) -> None:
     data = json.loads(get(base + "/api/status")[2])
     assert "not valid JSON" in data["data"]["error"]
     assert data["data"]["latest"] == "2026-10"
+
+
+def test_sqm_figures_reach_the_web_app(served, sqm_site) -> None:
+    app, base = served
+    shutil.copytree(demo_dir() / "releases", app.data_dir / "releases")
+    RentFetcher(app.data_dir, sqm_site.get, delay=0).run()
+
+    data = json.loads(get(base + "/api/status")[2])
+    rents, vacancy = data["data"]["sqm"]["rents"], data["data"]["sqm"]["vacancy"]
+    assert (rents["as_at"], rents["first"]) == ("2026-12-04", "2022-01-01")
+    assert rents["regions"] == [code for code in CODES if code in sqm.RENT_REGIONS]
+    assert (vacancy["as_at"], vacancy["first"], len(vacancy["regions"])) == ("2026-10", "2022-01", 9)
+    assert data["data"]["sqm"]["covers"]["vacancy"] == list(sqm.VACANCY_REGIONS)
+    checks = data["fetch"]["rents"]
+    assert checks["every_hours"] == 12 and checks["last_success"] and checks["last_error"] is None
+    assert checks["last_result"].startswith("Rents updated to the week ending 4 Dec 2026")
+
+    prices = json.loads(get(base + "/api/prices")[2])
+    weeks = prices["SYD"]["rent"]["dwellings"]
+    assert (weeks[0][0], weeks[-1][0]) == ("2023-12-01", "2026-12-01")
+    assert prices["AUS"]["vacancy"][-1][0] == "2026-10" and prices["CAP"]["vacancy"] == []
+    rows = {r["region"]: r for r in json.loads(get(base + "/api/valuation")[2])}
+    assert (rows["SYD"]["rent_src"], rows["SYD"]["vac_src"], rows["SYD"]["rent_at"]) == ("sqm", "sqm", "2026-12-04")
+    assert rows["RNSW"]["rent"] is None and rows["RNSW"]["vac"] is None
