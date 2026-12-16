@@ -671,17 +671,8 @@
     return h("div", { class: "control" }, h("span", { text: allowNone ? "Trail for" : "Region" }), sel);
   }
 
-  function pageHead(title, sub) {
-    return h("div", { class: "page-head" }, h("div", {}, h("h1", { text: title }), sub ? h("p", { class: "sub", text: sub }) : null));
-  }
-
-  function subtitle(type) {
-    const st = S.status.data;
-    const parts = [];
-    if (type) parts.push(TYPE_LABEL[type]);
-    parts.push(st.latest ? "results as at " + monthLong(st.latest) : "no data");
-    parts.push(st.demo ? "synthetic demo data" : "Cotality Home Value Index");
-    return parts.join(" · ");
+  function pageHead(title) {
+    return h("div", { class: "page-head" }, h("div", {}, h("h1", { text: title })));
   }
 
   function tile(label, value, note, cls) {
@@ -694,18 +685,6 @@
 
   // ------------------------------------------------------------------ overview
 
-  function headline(signals) {
-    const caps = signals.filter((sg) => sg.group === "Capital");
-    const names = Object.fromEntries(PHASES.map((ph) => [ph, caps.filter((sg) => sg.phase === ph).map((sg) => sg.name)]));
-    const out = h("p", { class: "headline" }, h("strong", { text: `${names["Falling"].length} of ${caps.length}` }), " capitals falling");
-    for (const [ph, verb] of [["Bottom forming", "bottoming"], ["Top forming", "topping"], ["Rising", "rising"]]) {
-      if (names[ph].length) append(out, [" · ", h("strong", { text: names[ph].join(", ") }), " " + verb]);
-    }
-    const nat = signals.find((sg) => sg.region === "AUS");
-    if (nat && nat.from_high !== null) append(out, [" · National ", h("span", { class: dir(nat.from_high), text: signed(nat.from_high, 1, "%") }), " from its high"]);
-    return out;
-  }
-
   function overview(r) {
     const an = S.analysis[r.type];
     const signals = [...an.signals].sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
@@ -713,14 +692,13 @@
     for (const p of an.series) (byRegion[p.region] ||= []).push(p);
     const nat = signals.find((sg) => sg.region === "AUS") || signals[0];
     const frag = [
-      pageHead("Market overview", subtitle(r.type)),
+      pageHead("Market overview"),
       h("div", { class: "controls" }, typeControl(r.type, (t) => go({ type: t }))),
     ];
     if (!signals.length) {
       frag.push(h("div", { class: "card" }, h("p", { class: "muted", text: `No ${r.type} figures in this data.` })));
       return frag;
     }
-    frag.push(headline(signals));
     if (nat) {
       frag.push(h("div", { class: "tiles" },
         tile(nat.name, phaseEl(nat.phase, true), `for ${nat.phase_months} month${nat.phase_months === 1 ? "" : "s"}`),
@@ -786,7 +764,7 @@
     const pts = an.series.filter((p) => p.region === code);
     const sg = an.signals.find((x) => x.region === code);
     const frag = [
-      pageHead(name, subtitle(r.type)),
+      pageHead(name),
       h("div", { class: "controls" },
         regionSelect(code, (c) => go({ region: c || "SYD" })),
         typeControl(r.type, (t) => go({ type: t }))),
@@ -990,7 +968,7 @@
       btn.textContent = tableBox.hidden ? "Show table" : "Hide table";
     });
     return [
-      pageHead("Momentum map", subtitle(r.type)),
+      pageHead("Momentum map"),
       h("div", { class: "controls" }, typeControl(r.type, (t) => go({ type: t })), regionSelect(selected, (c) => go({ region: c }), true)),
       h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", { text: "Gradient against acceleration" }), btn),
@@ -1039,7 +1017,7 @@
           r.vac === null ? null : vacancyWhen(r.vac_at, r.vac_src)),
         td(signed(r.vac_chg, 1), r.vac_chg !== null && r.vac_chg >= 0.5 ? "down strong" : "")));
     }
-    const out = [pageHead("Valuation", subtitle(null))];
+    const out = [pageHead("Valuation")];
     if (!rents.length && !sqm.rents && !sqm.vacancy) {
       out.push(h("div", { class: "banner warn" }, "Rent growth, value − rent and vacancy come from SQM Research's weekly rents and vacancy rates, which arrive with the next check. ",
         h("a", { href: "#/data", text: "Check now" })));
@@ -1069,7 +1047,7 @@
   function dataView() {
     const st = S.status;
     const d = st.data, f = st.fetch;
-    const out = [pageHead("Data", "Where the figures come from and how they stay current")];
+    const out = [pageHead("Data")];
 
     const fetchKv = h("dl", { class: "kv" });
     const kv = (dl, k, v) => append(dl, [h("dt", { text: k }), h("dd", {}, v)]);

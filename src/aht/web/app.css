@@ -219,7 +219,6 @@ main {
 .loading { color: var(--ink-2); }
 
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 14px; }
-.page-head .sub { color: var(--ink-2); margin-top: 4px; }
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 16px; }
 .control { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
@@ -281,10 +280,7 @@ select {
 
 .section-title { font-size: 15px; margin: 28px 0 12px; }
 
-/* ---------------------------------------------------------------- headline + tiles */
-
-.headline { font-size: 15px; margin: 0 0 16px; }
-.headline strong { font-weight: 600; }
+/* ---------------------------------------------------------------- tiles */
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; min-width: 0; }
