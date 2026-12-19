@@ -33,3 +33,10 @@ serve() {
   fi
   exec "$HOME/.local/bin/aht" serve --port "$PORT"
 }
+
+# On a Raspberry Pi, pi/install.sh runs this once to install the Python packages.
+pi_setup() {
+  [ -x .venv/bin/python ] || python3 -m venv .venv || fail "Couldn't make a Python environment in .venv."
+  .venv/bin/python -m pip --version >/dev/null 2>&1 || .venv/bin/python -m ensurepip >/dev/null || fail "Couldn't set up pip in .venv."
+  .venv/bin/python -m pip install -q --disable-pip-version-check -e . || fail "Couldn't install Aus Housing Terminal's Python packages."
+}

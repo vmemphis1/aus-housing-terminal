@@ -60,6 +60,23 @@ After that, open it from Spotlight or the Dock. It runs `aht serve` in the backg
 - The first time it opens, your Mac may ask whether Aus Housing Terminal can use the folder the project is in. Choose **Allow**.
 - If you move or rename the project folder, double-click `install-app.command` again.
 
+### Raspberry Pi
+
+You can run Aus Housing Terminal on a Raspberry Pi and use it from your other devices over [Tailscale](https://tailscale.com). It needs the 64-bit version of Raspberry Pi OS. On the Pi, open Terminal and run:
+
+```bash
+git clone https://github.com/vmemphis1/aus-housing-terminal.git
+cd aus-housing-terminal
+bash pi/install.sh
+```
+
+The script installs what Aus Housing Terminal needs and sets up Tailscale if it isn't there yet. If the Pi isn't signed in to Tailscale, it shows a link. Open the link on any device and sign in. Then it starts Aus Housing Terminal as a service that starts by itself whenever the Pi turns on, and shares port 8050 with your Tailscale network only. When it's finished, it shows the address to open, such as `http://raspberrypi:8050/`.
+
+- The Pi fetches its own figures on the first start, which can take a few minutes. Until then you see the demo data. The figures are kept in the project's `private-data` folder on the Pi.
+- To see what the service is doing, run `journalctl -fu aus-housing-terminal` on the Pi.
+- To update, run `git pull` in the project folder, then `bash pi/install.sh` again.
+- To stop it for good, run `sudo systemctl disable --now aus-housing-terminal` and `sudo tailscale serve --tcp 8050 off`.
+
 ### In the terminal
 
 ```bash
