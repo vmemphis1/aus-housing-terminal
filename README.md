@@ -49,6 +49,17 @@ To fetch without starting the app, for example from a daily cron job:
 aht fetch
 ```
 
+### Mac app
+
+To open Aus Housing Terminal like any other app, without keeping a Terminal window open, double-click `install-app.command` in your copy of this repository once. It adds Aus Housing Terminal to the Applications folder in your home folder and opens it.
+
+After that, open it from Spotlight or the Dock. It runs `aht serve` in the background and opens <http://localhost:8050> in your browser when it's ready. It runs from the project folder, so the figures are kept in that folder's `private-data`, or in `AHT_DATA_DIR` if you've set it. Click the Dock icon to bring the page back if you close it. When you're finished, right-click the Dock icon and choose **Quit**, and the server stops too.
+
+- The app uses the Python setup from **Install** above, or the project's `.venv` folder if it has one.
+- If something goes wrong, the app shows a message with a **Show Log** button. The log is kept in `~/Library/Logs/Aus Housing Terminal.log`.
+- The first time it opens, your Mac may ask whether Aus Housing Terminal can use the folder the project is in. Choose **Allow**.
+- If you move or rename the project folder, double-click `install-app.command` again.
+
 ### In the terminal
 
 ```bash
