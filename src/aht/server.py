@@ -108,7 +108,7 @@ class App:
             releases.append({"as_at": rel.as_at, "source": rel.source,
                              "pdf": origin.get("pdf") if origin else None,
                              "article": origin.get("article") if origin else None,
-                             "published": origin.get("published") if origin else None,
+                             "published": rel.published,
                              "auto": origin is not None})
         pdfs = []
         for url, entry in state["pdfs"].items():
@@ -183,6 +183,11 @@ class App:
             raise ValueError(f"unknown property type '{ptype}'")
         return _clean(self.context().analysis(ptype))
 
+    def replay(self, ptype: str) -> dict[str, Any]:
+        if ptype not in PROPERTY_TYPES:
+            raise ValueError(f"unknown property type '{ptype}'")
+        return _clean(self.context().replay(ptype))
+
     def valuation(self) -> list[dict[str, Any]]:
         return _clean(self.context().valuation())
 
@@ -250,6 +255,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(app.status())
                 elif url.path == "/api/analysis":
                     self._json(app.analysis(query.get("type", ["dwellings"])[0]))
+                elif url.path == "/api/replay":
+                    self._json(app.replay(query.get("type", ["dwellings"])[0]))
                 elif url.path == "/api/valuation":
                     self._json(app.valuation())
                 elif url.path == "/api/prices":

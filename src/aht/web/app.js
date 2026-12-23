@@ -20,6 +20,7 @@
   const S = {
     status: null,
     analysis: {},
+    replay: {},
     valuation: null,
     prices: null,
     dataKey: null,
@@ -154,6 +155,10 @@
       if (key.startsWith("analysis:")) {
         const type = key.slice(9);
         if (!S.analysis[type]) jobs.push(api("/api/analysis?type=" + type).then((d) => { S.analysis[type] = d; }));
+      } else if (key.startsWith("replay:")) {
+        const type = key.slice(7);
+        const cache = S.replay;
+        if (!cache[type]) jobs.push(api("/api/replay?type=" + type).then((d) => { cache[type] = d; }));
       } else if (key === "valuation" && !S.valuation) {
         jobs.push(api("/api/valuation").then((d) => { S.valuation = d; }));
       } else if (key === "prices" && !S.prices) {
@@ -166,7 +171,7 @@
   function dataKey(status) {
     const d = status.data;
     const sqm = [d.sqm.rents, d.sqm.vacancy].map((x) => (x ? x.as_at + ":" + x.regions.join(",") : "-")).join("/");
-    return [d.loaded_from, d.latest, d.releases.length, d.rents.length, d.releases.map((r) => r.as_at).join(","), sqm].join("|");
+    return [d.loaded_from, d.latest, d.releases.length, d.rents.length, d.releases.map((r) => r.as_at + ":" + r.published).join(","), sqm].join("|");
   }
 
   // ------------------------------------------------------------------ routing
@@ -176,20 +181,21 @@
     const [path, query] = raw.split("?");
     const parts = (path || "overview").split("/");
     const params = new URLSearchParams(query || "");
-    const view = ["overview", "city", "map", "valuation", "data"].includes(parts[0]) ? parts[0] : "overview";
+    const view = ["overview", "city", "map", "valuation", "replay", "data"].includes(parts[0]) ? parts[0] : "overview";
     let type = params.get("type");
     if (!TYPES.includes(type)) type = "dwellings";
     let region = (parts[1] || params.get("region") || "").toUpperCase() || null;
-    return { view, type, region };
+    return { view, type, region, all: params.get("all") === "1" };
   }
 
   function go(patch) {
     const r = { ...route(), ...patch };
     const params = new URLSearchParams();
-    if (r.type && r.type !== "dwellings" && ["overview", "city", "map"].includes(r.view)) params.set("type", r.type);
+    if (r.type && r.type !== "dwellings" && ["overview", "city", "map", "replay"].includes(r.view)) params.set("type", r.type);
     let path = r.view;
     if (r.view === "city") path += "/" + (r.region || "SYD");
-    if (r.view === "map" && r.region) params.set("region", r.region);
+    if (r.view === "replay" && r.all) params.set("all", "1");
+    if (["map", "replay"].includes(r.view) && r.region) params.set("region", r.region);
     const q = params.toString();
     location.hash = "#/" + path + (q ? "?" + q : "");
   }
@@ -659,16 +665,16 @@
         TYPES.map((t) => h("button", { type: "button", "aria-pressed": String(t === type), text: TYPE_LABEL[t], onclick: () => onChange(t) }))));
   }
 
-  function regionSelect(value, onChange, allowNone) {
+  function regionSelect(value, onChange, emptyLabel, label = "Region") {
     const sel = h("select", { "aria-label": "Region", onchange: (e) => onChange(e.target.value || null) });
-    if (allowNone) sel.append(h("option", { value: "", text: "None" }));
+    if (emptyLabel) sel.append(h("option", { value: "", text: emptyLabel }));
     let group = null, og = null;
     const regions = [...S.status.regions].sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
     for (const r of regions) {
       if (r.group !== group) { og = h("optgroup", { label: GROUP_LABEL[r.group] }); sel.append(og); group = r.group; }
       og.append(h("option", { value: r.code, text: r.name, selected: r.code === value }));
     }
-    return h("div", { class: "control" }, h("span", { text: allowNone ? "Trail for" : "Region" }), sel);
+    return h("div", { class: "control" }, h("span", { text: label }), sel);
   }
 
   function pageHead(title) {
@@ -824,7 +830,7 @@
       },
     };
     frag.push(chartCard({
-      title: "Index level", unit: `Index, ${monthLong(monthBefore(months[0]))} = 100. The line is coloured by phase.`, spec: indexSpec,
+      title: "Index level", unit: `Index, ${monthLong(monthBefore(months[0]))} = 100. Warnings here use revised history. See Replay for publication-time signals.`, spec: indexSpec,
       keys: [...PHASES.map((ph) => ({ label: ph, cls: PHASE_CLS[ph] })),
         { label: "Turning point", cls: "c-ink", kind: "dot" },
         { label: "Top warning", cls: "c-top", glyph: "▼" }, { label: "Bottom warning", cls: "c-bottom", glyph: "▲" }],
@@ -943,6 +949,53 @@
     return h("section", { class: "card section" }, h("div", { class: "card-head" }, h("h2", { text: "Recent months" })), h("div", { class: "table-wrap" }, table));
   }
 
+  // ------------------------------------------------------------------ replay
+
+  function replayView(r) {
+    const data = S.replay[r.type];
+    const code = S.status.regions.some((x) => x.code === r.region) ? r.region : null;
+    const stats = code ? data.by_region[code] : data.summary;
+    const rows = data.rows.filter((p) => (!code || p.region === code) && (r.all || p.warning)).reverse();
+    const leads = Object.entries(stats.lead_histogram).map(([m, n]) => m + " mo × " + n).join("   ·   ");
+    const frag = [
+      pageHead("Signal replay"),
+      h("div", { class: "controls" },
+        regionSelect(code, (region) => go({ region }), "All regions"),
+        typeControl(r.type, (type) => go({ type }))),
+      h("div", { class: "tiles" },
+        tile("Hit rate", stats.judged ? plain(100 * stats.hit_rate, 1, "%") : "—", `${stats.hits} of ${stats.judged} judged`),
+        tile("False alarms", stats.false_alarms, `${stats.censored} censored`),
+        tile("Median lead", plain(stats.median_lead, 1, " mo"), "From publication"),
+        tile("Turns covered", stats.turns ? plain(100 * stats.turn_coverage, 1, "%") : "—", `${stats.hits} of ${stats.turns} observable`),
+        tile("Publication dates", data.vintages, data.first ? monthShort(data.first) + " – " + monthShort(data.last) : "No dated files"),
+        tile("Eligible signals", `${stats.eligible} / ${stats.opportunities}`, `${stats.mature_signals} mature`)),
+      h("section", { class: "card" },
+        h("div", { class: "card-head" }, h("h2", { text: "Hits by lead time" }),
+          h("span", { class: "unit", text: `${stats.warnings} warnings · ${stats.hits} hits` })),
+        h("p", { text: leads || "No confirmed hits in this sample." }),
+        data.estimated ? h("p", { class: "note", text: `Demo assumption for ${data.estimated} releases · publication on the first of the following month.` }) : null,
+        data.excluded ? h("p", { class: "alert", text: "Excluded for missing or invalid publication dates · " + data.excluded_months.join(", ") }) : null,
+        h("p", { class: "note", text: `Each signal uses only releases available that day and needs ${data.history} consecutive monthly prints. “As at” is the reference month. A hit needs a same-kind revised turn 1–${data.horizon} months after publication. Each turn counts once, oldest warning first.` }),
+        h("p", { class: "note", text: `Turns require a local extreme and a 1% reversal within ${data.confirmation} months. Gaps or incomplete follow-up through month +${data.horizon + data.confirmation} exclude the window. Turn coverage counts turns inside mature windows. Later revisions can change scores. Regions overlap and samples can be small.` })),
+    ];
+    const cols = ["Published", "As at", "Region", "Warning", "Outcome", "Turn", "Lead", "Phase", "Gradient", "Accel.", "Surprise σ"];
+    const table = h("table", { class: "data" },
+      h("thead", {}, h("tr", {}, cols.map((text) => h("th", { text })))),
+      h("tbody", {}, rows.map((p) => h("tr", {},
+        td(dayLong(p.published)), td(monthShort(p.month)), td(p.name),
+        td(p.warning || "—", p.warning ? "strong" : "muted"),
+        td(p.outcome || "—", p.outcome === "Hit" ? "up" : p.outcome === "False alarm" ? "down" : "muted",
+          "Requires observations through " + monthLong(p.required_through)),
+        td(p.turn_month ? monthShort(p.turn_month) : "—"), td(plain(p.lead_months, 0, " mo")),
+        h("td", {}, phaseEl(p.phase)), td(signed(p.gradient)), td(signed(p.accel)), td(signed(p.surprise_z))))));
+    frag.push(h("section", { class: "card" },
+      h("div", { class: "card-head" }, h("h2", { text: r.all ? "All eligible signals" : "Original warnings" }),
+        h("button", { type: "button", class: "link-button", text: r.all ? "Warnings only" : "All signals", onclick: () => go({ all: !r.all }) })),
+      rows.length ? h("div", { class: "table-wrap" }, table) :
+        h("p", { class: "muted", text: stats.eligible ? "No warnings in this sample." : "No eligible signals for this selection." })));
+    return frag;
+  }
+
   // ------------------------------------------------------------------ map
 
   function momentumMap(r) {
@@ -969,7 +1022,7 @@
     });
     return [
       pageHead("Momentum map"),
-      h("div", { class: "controls" }, typeControl(r.type, (t) => go({ type: t })), regionSelect(selected, (c) => go({ region: c }), true)),
+      h("div", { class: "controls" }, typeControl(r.type, (t) => go({ type: t })), regionSelect(selected, (c) => go({ region: c }), "None", "Trail for")),
       h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", { text: "Gradient against acceleration" }), btn),
         h("p", { class: "note", text: "Large dots are capitals and combined indices, small dots are the rest of each state. Pick a region to draw its last six months. Markets tend to move clockwise: rising, top forming, falling, bottom forming." }),
@@ -1190,7 +1243,10 @@
     }
     const main = $("#main");
     const token = ++renderToken;
-    const needs = { overview: [`analysis:${r.type}`], city: [`analysis:${r.type}`, "valuation", "prices"], map: [`analysis:${r.type}`], valuation: ["valuation"], data: [] }[r.view];
+    const needs = { overview: [`analysis:${r.type}`], city: [`analysis:${r.type}`, "valuation", "prices"], map: [`analysis:${r.type}`], valuation: ["valuation"], replay: [`replay:${r.type}`], data: [] }[r.view];
+    if (r.view === "replay" && !S.replay[r.type]) {
+      main.replaceChildren(h("p", { class: "loading", role: "status", text: "Rebuilding signals from each publication…" }));
+    }
     main.style.opacity = main.childElementCount ? "0.55" : "";
     try {
       await ensure(needs);
@@ -1204,11 +1260,11 @@
     hideTip();
     const scroll = window.scrollY;
     const sameView = main.dataset.view === r.view + "|" + (r.region || "");
-    const content = { overview, city, map: momentumMap, valuation: valuationView, data: dataView }[r.view](r);
+    const content = { overview, city, map: momentumMap, valuation: valuationView, replay: replayView, data: dataView }[r.view](r);
     main.replaceChildren(...content);
     main.dataset.view = r.view + "|" + (r.region || "");
     main.style.opacity = "";
-    document.title = { overview: "Overview", city: regionName(r.region || "SYD"), map: "Momentum map", valuation: "Valuation", data: "Data" }[r.view] + " · Aus Housing Terminal";
+    document.title = { overview: "Overview", city: regionName(r.region || "SYD"), map: "Momentum map", valuation: "Valuation", replay: "Signal replay", data: "Data" }[r.view] + " · Aus Housing Terminal";
     window.scrollTo(0, sameView ? scroll : 0);
   }
 
@@ -1225,7 +1281,7 @@
         updateChrome();
         if (changed) {
           S.dataKey = key;
-          S.analysis = {}; S.valuation = null; S.prices = null;
+          S.analysis = {}; S.replay = {}; S.valuation = null; S.prices = null;
           render();
         } else if (route().view === "data" && (runningChanged || status.fetch.running)) {
           render();

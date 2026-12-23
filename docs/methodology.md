@@ -1,6 +1,6 @@
 # Methodology
 
-This page explains how `aht` turns monthly index releases into the numbers on screen. Everything here is in [`src/aht/model.py`](../src/aht/model.py).
+This page explains how `aht` turns monthly index releases into the numbers on screen. See the [model](../src/aht/model.py) and [replay](../src/aht/replay.py) implementations.
 
 ## 1. One revised path from many releases
 
@@ -43,7 +43,7 @@ A six-month window removes most month-to-month noise while still reacting within
 
 The ±0.03 dead-band stops tiny wobbles in acceleration from flipping the phase. Markets usually move through the phases in order: rising, top forming, falling, bottom forming, then rising again.
 
-A **two-month warning** is raised the first time a region spends a second month in a forming phase. Each past warning is marked as followed by a turn (a turning point of the same kind within nine months), not followed by one, or too recent to judge.
+On the revised City chart, a **two-month warning** is raised the first time a region spends a second month in a forming phase. Each past warning is marked as followed by a turn (a turning point of the same kind within nine months), not followed by one, or too recent to judge.
 
 A **turning point** is a month whose index level is the highest or lowest within four months either side, with a move of at least 1% in the next four months.
 
@@ -81,3 +81,26 @@ A figure from an older rental review is labelled with its quarter, for example `
 ## 7. Checks
 
 The Python model was checked against the original JavaScript version of the dashboard it was ported from. On the same inputs every value matched to the last published decimal place. Rounding follows JavaScript's `toFixed`, which rounds halves away from zero. The tests in [`tests/test_model.py`](../tests/test_model.py) pin results for the demo data so that any change to the model is deliberate.
+
+## 8. Publication-time replay
+
+### What could have been seen
+
+A vintage is the set of dated releases available by the end of a publication day. The [date rules](data-format.md#release-files) use the recorded publication day. A March result published on 2 April has reference month March and signal date 2 April. All files published on a day enter together. A late backfill enters later fits but cannot reissue a signal for an old reference month.
+
+For each new reference month, Replay calls the same reconciliation and signal model on that vintage alone. It keeps only the latest signal for each eligible region and property type. Eligibility requires eight consecutive actual monthly changes ending at that month. This supplies six index levels for each of the three phases checked by the warning rule. Annual figures, the initial reconstructed year and interpolated gaps cannot by themselves qualify a signal.
+
+The phase must be forming for exactly two months in that fit. Replay suppresses repeat warnings while consecutive publication-time signals remain in the same forming phase, even if revisions move its onset. It never imports older markers from a new fit. Surprise uses the existing scale computed inside that vintage alone, including the current observation and reconstructed history. It describes departure from the previous month's trend as estimated in that fit.
+
+### How warnings are judged
+
+Scoring is a separate pass over the revised path from all dated releases on file. Only outcome fields and scores can change when later publications arrive. The reference data can be revised again.
+
+1. Let P be the **publication month**. Look for a same-kind turn in the same region and type at reference months P+1 through P+9 inclusive. A turn in April gets no credit for a warning published in April, even if it concerned March.
+2. Use the model's revised index rounded to two decimals. A top is a maximum within four months either side, at least 1.01 times the subsequent four-month low. A bottom is a minimum with a subsequent four-month high at least 1.01 times that minimum.
+3. Require monthly prints from P−3 through P+13 inclusive. This covers the full neighbourhood of every possible turn. Any gap or insufficient follow-up censors the whole window, even if an early turn looks promising. For an April 2025 publication, the last candidate is January 2026 and confirmation requires May 2026 data.
+4. Process mature warnings in publication order. Match each to the earliest still-unmatched qualifying turn. Each region and turn month gets at most one hit. A mature warning without a match counts as a false alarm, including a separate warning for a turn already credited.
+
+**Hit rate** divides hits by judged warnings (hits plus false alarms). **Lead** is the calendar-month difference from publication to the matched turn, summarised by median and counts for each observed lead. **Turn coverage** divides hits by unique region and turn months inside any mature eligible window, including windows with no warning. **Signal coverage** reports eligible rows against all region and publication-day pairs for the selected scope. Warm-up periods, unavailable types, backfills and gaps can reduce it. Rates in JSON are fractions. A zero denominator gives `null`, as does median lead with no hits.
+
+This reconstructs what the current model could have shown from the archived files. It relies on accurate article dates and preserved first releases. A replaced PDF, a missing historic release, or a backdated correction can change reconstructed vintages. Summary results pool overlapping regions and windows, so observations are dependent. Small samples and synthetic demo rates provide no evidence of investment performance.
