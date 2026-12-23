@@ -412,18 +412,9 @@ table.data .spark { display: block; }
 .footer { color: var(--ink-3); font-size: 12px; border-top: 1px solid var(--border); }
 .footer p { max-width: 1280px; margin: 0 auto; padding: 14px 16px 20px; }
 
-@media (max-width: 960px) {
+@media (max-width: 640px) {
   .brand-name { display: none; }
   .topbar-inner { gap: 10px; }
-}
-
-@media (max-width: 760px) {
-  .topbar-inner { padding-top: 8px; flex-wrap: wrap; justify-content: space-between; gap: 0; }
-  .tabs { order: 1; flex-basis: 100%; justify-content: space-between; }
-  .tabs a { padding: 10px 2px 8px; font-size: 12px; }
-}
-
-@media (max-width: 640px) {
   .data-chip .chip-text { display: none; }
   .data-chip:not(:has(.spinner, .badge-demo)) { display: none; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

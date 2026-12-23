@@ -161,19 +161,3 @@ def test_sqm_figures_reach_the_web_app(served, sqm_site) -> None:
     rows = {r["region"]: r for r in json.loads(get(base + "/api/valuation")[2])}
     assert (rows["SYD"]["rent_src"], rows["SYD"]["vac_src"], rows["SYD"]["rent_at"]) == ("sqm", "sqm", "2026-12-04")
     assert rows["RNSW"]["rent"] is None and rows["RNSW"]["vac"] is None
-
-
-def test_replay_is_separate_from_revised_history_and_refreshes(served) -> None:
-    app, base = served
-    assert b'data-route="replay"' in get(base + "/")[2]
-    assert get(base + "/api/replay?type=castles")[0] == 400
-    status, _, body = get(base + "/api/replay?type=units")
-    report = json.loads(body)
-    assert status == 200 and report["type"] == "units"
-    assert report["summary"]["eligible"] == len(report["rows"]) > 0
-    assert all(row["type"] == "units" for row in report["rows"])
-    assert "rows" not in json.loads(get(base + "/api/analysis?type=units")[2])
-    releases = app.data_dir / "releases"
-    releases.mkdir(parents=True)
-    shutil.copy(demo_dir() / "releases" / "2026-10.json", releases)
-    assert json.loads(get(base + "/api/replay?type=units")[2])["rows"] == []

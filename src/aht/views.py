@@ -13,7 +13,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from . import model, replay
+from . import model
 from .charts import ChartSpec, Guide, MapPoint, Marker, Series, momentum_map, sparkline, time_chart
 from .data import Dataset
 from .regions import BY_CODE, REGIONS, Region
@@ -59,12 +59,6 @@ class Context:
         if ptype not in self._cache:
             self._cache[ptype] = model.analyse(self.dataset.releases, ptype)
         return self._cache[ptype]
-
-    def replay(self, ptype: str) -> dict[str, Any]:
-        key = "replay:" + ptype
-        if key not in self._cache:
-            self._cache[key] = replay.run(self.dataset, ptype)
-        return self._cache[key]
 
     def valuation(self) -> list[dict[str, Any]]:
         if "valuation" not in self._cache:
@@ -169,60 +163,6 @@ def legend(*items: tuple[str, str, str]) -> Text:
 def _axis(v: float) -> str:
     """Signed tick label that shows the tick's exact value (ticks are already round numbers)."""
     return "0" if v == 0 else format(v, "+g").replace("-", "−")
-
-
-# --------------------------------------------------------------------------- replay
-
-def replay_view(ctx: Context, ptype: str, region: str | None, all_signals: bool) -> RenderableType:
-    report = ctx.replay(ptype)
-    summary = report["by_region"][region] if region else report["summary"]
-    scope = BY_CODE[region].name if region else "All regions"
-    rate = summary["hit_rate"]
-    leads = " · ".join(f"{months}m × {n}" for months, n in summary["lead_histogram"].items())
-    stats = [
-        Text(f"{report['vintages']} publication dates · {summary['eligible']}/{summary['opportunities']} "
-             f"eligible region signals · {summary['mature_signals']} mature"),
-        Text(f"{summary['warnings']} warnings · {summary['judged']} judged · {summary['censored']} censored"),
-        Text(f"Hit rate {plain(None if rate is None else 100 * rate, 1, '%')} "
-             f"({summary['hits']}/{summary['judged']}) · False alarms {summary['false_alarms']} · "
-             f"Turns covered {summary['hits']}/{summary['turns']}", style="bold"),
-        Text(f"Median lead {plain(summary['median_lead'])} months · Hit counts by lead {leads or '—'}"),
-    ]
-    if report["estimated"]:
-        stats.append(Text(f"{report['estimated']} demo dates assumed on the first of the following month.", style=ACCENT))
-    if report["excluded"]:
-        stats.append(Text("Excluded for missing or invalid publication dates · " + ", ".join(report["excluded_months"]),
-                          style=ACCENT))
-    table = Table(box=box.SIMPLE_HEAD, pad_edge=False, collapse_padding=True, expand=True, header_style=f"bold {MUTED}")
-    wide = ctx.width >= 106
-    columns = ["Published", "As at", "Area"]
-    if ctx.width >= 88 or all_signals:
-        columns.append("Phase")
-    if wide:
-        columns += ["Grad.", "Accel.", "Surp. σ"]
-    if ctx.width >= 88 or not all_signals:
-        columns.append("Warning")
-    for col in [*columns, "Outcome", "Turn", "Lead"]:
-        table.add_column(col, no_wrap=True)
-    for row in reversed(report["rows"]):
-        if (region and row["region"] != region) or (not all_signals and not row["warning"]):
-            continue
-        cells = [row["published"], row["month"], row["region"]]
-        if "Phase" in columns:
-            cells.append(phase_text(row["phase"]))
-        if wide:
-            cells += [signed(row[key]) for key in ("gradient", "accel", "surprise_z")]
-        if "Warning" in columns:
-            cells.append(row["warning"] or "—")
-        table.add_row(*cells, row["outcome"] or "—", row["turn_month"] or "—",
-                      f"{row['lead_months']}m" if row["lead_months"] else "—")
-    note = (f"Requires {report['history']} consecutive monthly prints. A hit needs a matching revised turn "
-            f"1–{report['horizon']} months after publication, with {report['confirmation']} more months to confirm. "
-            "Oldest warning gets the match. Gaps and short follow-up are censored. "
-            "Results may change with revisions. Small, overlapping samples. Personal analysis only.")
-    return Group(header(ctx, "Signal replay", ptype), panel(Group(*stats), scope),
-                 table if table.row_count else Text("No eligible signals." if not summary["eligible"] else "No warnings."),
-                 Text(note, style=MUTED))
 
 
 # --------------------------------------------------------------------------- overview
@@ -357,7 +297,7 @@ def city(ctx: Context, region: Region, ptype: str, months: int | None = None,
                          y_format=lambda v: f"{v:g}", zero_line=False, markers=markers,
                          unit=f"Index, {month_long(model.month_label(model.month_index(all_pts[0]['month']) - 1))} = 100")
         key = legend(*[("━", PHASE_COLOR[name], name.lower()) for name in PHASES],
-                     ("●", TEXT, "turning point"), ("▼▲", MUTED, "revised warning"))
+                     ("●", TEXT, "turning point"), ("▼▲", MUTED, "two-month warning"))
         return panel(_lines(time_chart(spec, w, 14) + [key]), ttl)
 
     def gradient_chart(w: int, ttl: str) -> Panel:

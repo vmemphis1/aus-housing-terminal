@@ -12,8 +12,8 @@
 4. **Residuals.** The momentum surprise (this month versus what last month's
    gradient and acceleration implied) and the revision to each first print.
 
-Historical points and surprise scaling use the full supplied release set.
-For publication-time signals see :mod:`aht.replay`.
+Everything uses only data up to each month, so the history shows what was
+knowable at the time, apart from revisions.
 """
 
 from __future__ import annotations

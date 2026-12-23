@@ -56,7 +56,6 @@ class Release:
     as_at: str
     source: str = ""
     regions: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
-    published: str | None = None
 
     def get(self, region: str, ptype: str, name: str) -> Any:
         value = self.regions.get(region, {}).get(ptype, {}).get(name)
@@ -188,9 +187,7 @@ def load(path: Path) -> Dataset:
         if problems:
             raise DataError(f"{file}: {problems[0]}" + (f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""))
         demo_flags.append(bool(raw.get("demo")))
-        origin = raw.get("origin")
-        published = origin.get("published") if isinstance(origin, dict) else raw.get("published")
-        releases.append(Release(raw["asAt"], str(raw.get("source", "")), raw.get("regions", {}), published))
+        releases.append(Release(raw["asAt"], str(raw.get("source", "")), raw.get("regions", {})))
     if rents_dir.is_dir():
         for file in sorted(rents_dir.glob("*.json")):
             raw = _read(file)
@@ -424,7 +421,7 @@ def release_template(month: str) -> dict[str, Any]:
             "houses": dict(blank),
             "units": dict(blank),
         }
-    return {"asAt": month, "published": None, "source": "", "regions": regions}
+    return {"asAt": month, "source": "", "regions": regions}
 
 
 def rents_template(month: str) -> dict[str, Any]:
