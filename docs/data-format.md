@@ -34,6 +34,7 @@ Name each file after the month the results are *as at* (`releases/2026-10.json`)
 ```json
 {
   "asAt": "2026-10",
+  "published": "2026-11-02",
   "source": "Home Value Index, October 2026",
   "regions": {
     "SYD": {
@@ -59,6 +60,8 @@ Name each file after the month the results are *as at* (`releases/2026-10.json`)
 Every field is optional. Use `null` or leave a field out when a release does not publish it. Houses and units can be left out entirely.
 
 Files the fetcher writes also carry an `origin` object with the PDF and article they came from and when they were fetched. The fetcher never overwrites a file without one, so a file you wrote by hand always wins. To have the fetcher redo a month, delete its file and the matching entry under `pdfs` in `.fetch-state.json`.
+
+For **Replay**, `asAt` identifies the reference month and `published` gives the publication day in `YYYY-MM-DD` format. Hand-entered releases can use the top-level date shown above. For fetched files Replay reads `origin.published`, the source article date. The download time has no role. Missing or invalid dates, including dates before the reference month ends, exclude that file from Replay only. The synthetic demo assumes the first of the following month for missing dates.
 
 **Do not edit older files when a new release revises history.** Each file should record what was published at the time. The model reconciles all of them, and the differences become the revisions shown on screen.
 

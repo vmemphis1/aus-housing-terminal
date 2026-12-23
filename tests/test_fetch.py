@@ -91,6 +91,7 @@ def test_finds_and_saves_new_releases(tmp_path: Path, site: FakeSite) -> None:
     assert site.calls.count(PDF_OCT) == 1  # linked twice, downloaded once
     dataset = load(tmp_path)
     assert [r.as_at for r in dataset.releases] == ["2026-10", "2026-11"]
+    assert [r.published for r in dataset.releases] == ["2026-11-02", "2026-12-01"]
     assert not dataset.demo
 
 

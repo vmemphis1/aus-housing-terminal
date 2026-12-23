@@ -18,7 +18,8 @@
 - **Web app** (`aht serve`) with interactive charts, light and dark themes, and a table view behind every chart.
 - **Automatic updates.** The app checks Cotality's website on a schedule that follows its release cycle (every three hours in the first week of a month until the new release is in, daily otherwise), downloads each new Home Value Index PDF and reads the figures out of it. Weekly asking rents and monthly vacancy rates for the capitals and Australia come from SQM Research's website, checked every 12 hours. No typing in numbers.
 - **Market overview** of every capital, the combined indices and the rest of each state: phase, gradient, acceleration, months until the trend turns, momentum surprise, revisions and distance from the high.
-- **City detail** with the index level, gradient and acceleration charts, past turning points and two-month warnings.
+- **City detail** with the index level, gradient and acceleration charts, past turning points and two-month warnings on revised history.
+- **Signal replay** with the warnings available at publication, later outcomes, hit rate, false alarms, turn coverage and lead times.
 - **Residuals**: momentum surprises and revisions to first prints.
 - **Prices and rents**: median house, unit and dwelling values, gross yields, weekly asking rents and vacancy rates.
 - **Momentum map** with every region on one gradient-against-acceleration chart and a six-month trail.
@@ -127,13 +128,29 @@ Markets tend to travel clockwise around the map: rising, top forming, falling, b
 | `aht city REGION` | One region in detail. `-s momentum\|residuals\|prices\|recent` shows one part |
 | `aht map` | Gradient against acceleration for every region. `--region` adds a trail |
 | `aht valuation` | Yields, value-versus-rent gaps, house–unit spreads, vacancy |
-| `aht export WHAT` | `series`, `signals`, `turns` or `valuation` as CSV or JSON |
+| `aht replay` | Publication-time warnings. Use `--region SYD` to filter or `--all-signals` to include quiet months |
+| `aht export WHAT` | `series`, `signals`, `turns`, `valuation` or `replay` as CSV or JSON |
 | `aht regions` | Region codes and names |
 | `aht data info` | Which data is loaded and what it covers |
 | `aht data validate` | Checks every file in the data folder |
 | `aht data template MONTH` | A blank release file to fill in (`--rents` for a rental review) |
 
 Most commands take `--type dwellings|houses|units`. Global options: `--data-dir DIR`, `--width N`, `--svg FILE` and `--no-color`.
+
+## Signal replay
+
+Open **Replay** in the web app (`#/replay`), choose a property type and region, and select **All signals** to see each eligible publication. For an offline run, start `aht serve --no-fetch`. With no local releases the demo uses synthetic figures and assumed publication dates.
+
+```bash
+aht replay
+aht replay --region sydney --type units --all-signals
+aht export replay -f csv
+aht export replay -f json
+```
+
+The City chart shows history as revised today. Replay rebuilds the model using only the files published by each date. It needs eight consecutive monthly observations. Warnings are judged against revised turns one to nine months **after publication**. A complete four-month confirmation period is required even for the last candidate turn. Short histories can have no judged warnings. A dash means the rate or lead time is undefined.
+
+CSV contains all eligible rows. JSON includes these rows and the overall and regional scorecards, also available locally at `/api/replay?type=dwellings`. Keep exports containing real data private. See [publication dates](docs/data-format.md#release-files) and [scoring and limitations](docs/methodology.md#8-publication-time-replay).
 
 ## Where the data comes from
 

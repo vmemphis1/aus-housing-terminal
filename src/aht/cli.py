@@ -30,6 +30,7 @@ examples:
   aht city mel --type units    Melbourne units
   aht city bne -s prices       Brisbane prices, yields and rents only
   aht map --region bne         momentum map with Brisbane's 6-month trail
+  aht replay -r syd            publication-time warnings and later outcomes
   aht valuation                yields, price-vs-rent gaps, vacancy
   aht export signals -f csv    latest signals as CSV
   aht data template 2026-11    blank release file to fill in
@@ -79,12 +80,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--type", "-t", default="dwellings", help="dwellings, houses or units")
     p.add_argument("--region", "-r", help="highlight a region and draw its 6-month trail")
 
+    p = sub.add_parser("replay", parents=[common], help="publication-time signals scored against later revised turns")
+    p.add_argument("--type", "-t", default="dwellings", help="dwellings, houses or units")
+    p.add_argument("--region", "-r", help="limit to one region, e.g. sydney")
+    p.add_argument("--all-signals", action="store_true", help="include eligible publications without warnings")
+
     sub.add_parser("valuation", parents=[common], help="yields, price-vs-rent gaps, house/unit spreads, vacancy")
 
     sub.add_parser("regions", parents=[common], help="list region codes")
 
     p = sub.add_parser("export", parents=[common], help="write computed results as CSV or JSON")
-    p.add_argument("what", choices=("series", "signals", "turns", "valuation"))
+    p.add_argument("what", choices=("series", "signals", "turns", "valuation", "replay"))
     p.add_argument("--type", "-t", default="dwellings", help="dwellings, houses or units")
     p.add_argument("--format", "-f", choices=("csv", "json"), default="csv")
     p.add_argument("--output", "-o", metavar="FILE", help="write to FILE instead of standard output")
@@ -162,6 +168,9 @@ def main(argv: list[str] | None = None, stream=None) -> int:
         elif command == "map":
             selected = resolve_region(args.region).code if args.region else None
             console.print(views.momentum(ctx, ptype, selected))
+        elif command == "replay":
+            selected = resolve_region(args.region).code if args.region else None
+            console.print(views.replay_view(ctx, ptype, selected, args.all_signals))
         elif command == "valuation":
             console.print(views.valuation(ctx))
         elif command == "data":
@@ -205,9 +214,13 @@ def fetch(path: Path, console: Console) -> int:
 
 def export(ctx: views.Context, args: argparse.Namespace, console: Console) -> int:
     ptype = resolve_type(args.type)
-    rows = ctx.valuation() if args.what == "valuation" else ctx.analysis(ptype)[args.what]
+    report = ctx.replay(ptype) if args.what == "replay" else None
+    if report is not None:
+        rows = report["rows"]
+    else:
+        rows = ctx.valuation() if args.what == "valuation" else ctx.analysis(ptype)[args.what]
     if args.format == "json":
-        text = json.dumps(rows, indent=1)
+        text = json.dumps(report if report is not None else rows, indent=1)
     else:
         buffer = io.StringIO()
         if rows:
