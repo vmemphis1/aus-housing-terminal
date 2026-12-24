@@ -144,7 +144,7 @@ Cotality publishes each month's Home Value Index on the first working day of the
 3. download each Home Value Index PDF, read the index tables (month, quarter and annual change, gross yield and median value for dwellings, houses and units in 17 regions) and the change-from-peak table, and
 4. save one file per month to `private-data/releases/YYYY-MM.json`.
 
-What has been read is remembered in `private-data/.fetch-state.json`, so later checks only open new articles. Each month keeps the figures as they were first published, so later revisions show up as revisions. A file you entered by hand is never overwritten. The **Data** screen shows every PDF found, what happened to it and when the next check is due.
+What has been read is remembered in `private-data/.fetch-state.json`, so later checks only open new articles. Each month keeps the figures as they were first published, so later revisions show up as revisions. A file you entered by hand is never overwritten. The **Data** screen shows every PDF found, what happened to it and when the last check ran.
 
 Some things still need a person:
 
@@ -159,7 +159,7 @@ Some things still need a person:
 - the **weekly rents** pages: the median advertised rent for houses, units and all dwellings ("combined") in each of the eight capitals, the capital city average and Australia, every week since August 2009, and
 - the **vacancy rates** pages: the share of rental stock advertised for three weeks or more, each month since January 2005, for each capital and Australia.
 
-They are saved to `private-data/sqm/weekly-rents.json` and `private-data/sqm/vacancy.json`. While `aht serve` is running it checks every 12 hours. A check reads Sydney's page first and reads the other pages only if Sydney has a newer reading than the saved files, so a check that finds nothing new reads two pages. The **Data** screen shows the last check and what it found.
+They are saved to `private-data/sqm/weekly-rents.json` and `private-data/sqm/vacancy.json`. While `aht serve` is running it checks every 12 hours. A check reads Sydney's page first and reads the other pages only if Sydney has a newer reading than the saved files, so a check that finds nothing new reads two pages. The **Data** screen shows when the last check ran and when the next one is due.
 
 Where SQM Research covers a region, its figures are used for the rent tile, the rent and vacancy charts and the Valuation columns. Rent growth is the latest week against the same week a year earlier, and the vacancy change is over twelve months. Other regions use rental review files, if you add them.
 
