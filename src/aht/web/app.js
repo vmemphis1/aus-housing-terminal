@@ -868,7 +868,7 @@
         keys: [{ label: "Revised up", cls: "c-up", kind: "bar" }, { label: "Revised down", cls: "c-down", kind: "bar" }] })));
 
     frag.push(...pricesAndRents(code));
-    frag.push(recentTable(pts, turns));
+    frag.push(recentTable(pts));
     return frag;
   }
 
@@ -925,20 +925,16 @@
     return out;
   }
 
-  function recentTable(pts, turns) {
+  function recentTable(pts) {
     const rows = pts.slice(-12).reverse();
     const table = h("table", { class: "data" },
-      h("thead", {}, h("tr", {}, ["Month", "Revised %", "First print", "Revision", "Gradient", "Accel.", "Phase", "Surprise σ", "Warning"].map((c, i) =>
-        h("th", { text: c, class: i === 6 || i === 8 ? "left" : null })))),
+      h("thead", {}, h("tr", {}, ["Month", "Revised %", "First print", "Revision", "Gradient", "Accel.", "Phase", "Surprise σ"].map((c, i) =>
+        h("th", { text: c, class: i === 6 ? "left" : null })))),
       h("tbody", {}, rows.map((p) => {
-        const t = turns.find((x) => x.month === p.month);
-        let note = p.warning ? p.warning + (p.warning_outcome ? " · " + p.warning_outcome.toLowerCase() : "") : "";
-        if (t) note = (note ? note + " · " : "") + t.kind.toLowerCase() + " turning point";
         return h("tr", {},
           td(monthLong(p.month)), td(signed(p.growth, 2), dir(p.growth)), td(signed(p.first_print, 1), "muted"),
           td(signed(p.revision, 2), dir(p.revision)), td(signed(p.gradient, 2), dir(p.gradient)), td(signed(p.accel, 2), dir(p.accel)),
-          h("td", { class: "left" }, phaseEl(p.phase)), td(signed(p.surprise_z, 2), p.surprise_z !== null && Math.abs(p.surprise_z) >= 2 ? "alert" : ""),
-          td(note, "left muted"));
+          h("td", { class: "left" }, phaseEl(p.phase)), td(signed(p.surprise_z, 2), p.surprise_z !== null && Math.abs(p.surprise_z) >= 2 ? "alert" : ""));
       })));
     return h("section", { class: "card section" }, h("div", { class: "card-head" }, h("h2", { text: "Recent months" })), h("div", { class: "table-wrap" }, table));
   }
