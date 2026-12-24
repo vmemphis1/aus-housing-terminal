@@ -750,7 +750,7 @@
     }
     table.append(body);
     frag.push(h("section", { class: "card" },
-      h("div", { class: "card-head" }, h("h2", { text: "Every region" }), h("span", { class: "unit", text: "Select a row for detail" })),
+      h("div", { class: "card-head" }, h("h2", { text: "Every region" })),
       h("div", { class: "table-wrap" }, table)));
     return frag;
   }
@@ -776,11 +776,9 @@
     const prev = pts.length > 1 ? pts[pts.length - 2] : pts[pts.length - 1];
     const peak = pts.reduce((a, b) => (b.index > a.index ? b : a));
     const months = pts.map((p) => p.month);
-    const latestWarn = pts[pts.length - 1].warning;
 
     frag.push(h("div", { class: "status-line" }, phaseEl(sg.phase, true),
-      h("span", { text: `for ${sg.phase_months} month${sg.phase_months === 1 ? "" : "s"}` }),
-      latestWarn ? h("span", { class: "strong", text: `· ${latestWarn.toLowerCase()} warning this month (second month in a forming phase)` }) : null));
+      h("span", { text: `for ${sg.phase_months} month${sg.phase_months === 1 ? "" : "s"}` })));
 
     let turnValue = "None", turnNote = "No turn projected";
     if (sg.months_to_turn !== null) {
@@ -849,7 +847,7 @@
     frag.push(h("div", { class: "grid two" },
       chartCard({ title: "Gradient (1st derivative)", unit: "% a month", spec: gradSpec,
         keys: [{ label: "Revised change", cls: "c-muted", kind: "bar" }, { label: "First print", cls: "c-ink", kind: "tick" }, { label: "Gradient", cls: "c-houses" }] }),
-      chartCard({ title: "Acceleration (2nd derivative)", unit: "Change in the gradient, pts a month. Bars are coloured by phase.", spec: accSpec,
+      chartCard({ title: "Acceleration (2nd derivative)", unit: "Change in the gradient, pts a month", spec: accSpec,
         keys: [{ label: `±${S.status.eps.toFixed(2)} dead-band`, cls: "c-ref", kind: "dash" }] })));
 
     const surSpec = {
@@ -917,7 +915,7 @@
         h("p", { text: covers.rents.includes(code)
           ? "Weekly rents come from SQM Research and arrive with the next check."
           : "SQM Research's weekly rents cover the capital cities, the capital city average and Australia, not this region. You can add Cotality's quarterly rental review by hand." }),
-        h("a", { href: "#/data", text: covers.rents.includes(code) ? "Check now" : "How to add rental figures" })) });
+        covers.rents.includes(code) ? h("a", { href: "#/data", text: "Check now" }) : null) });
     out.push(h("div", { class: "grid three" },
       medSpec.months.length ? chartCard({ title: "Median values", unit: "$", spec: medSpec, keys: typeKeys }) : null,
       ySpec.months.length ? chartCard({ title: "Gross rental yields", unit: "%", spec: ySpec, keys: typeKeys }) : null,
@@ -968,7 +966,6 @@
       h("div", { class: "controls" }, typeControl(r.type, (t) => go({ type: t })), regionSelect(selected, (c) => go({ region: c }), true)),
       h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", { text: "Gradient against acceleration" }), btn),
-        h("p", { class: "note", text: "Large dots are capitals and combined indices, small dots are the rest of each state. Pick a region to draw its last six months. Markets tend to move clockwise: rising, top forming, falling, bottom forming." }),
         mapChart(spec),
         legend([...keys, { label: `±${S.status.eps.toFixed(2)} dead-band`, cls: "c-ref", kind: "dash" },
           ...(selected && trail.length ? [{ label: `${regionName(selected)}, previous ${trail.length} months`, cls: "c-ref", kind: "dot" }] : [])]),
@@ -1018,12 +1015,8 @@
       out.push(h("div", { class: "banner warn" }, "Rent growth, value − rent and vacancy come from SQM Research's weekly rents and vacancy rates, which arrive with the next check. ",
         h("a", { href: "#/data", text: "Check now" })));
     }
-    const sources = [];
-    if (sqm.rents) sources.push(`weekly asking rents to the week ending ${dayLong(sqm.rents.as_at)} (capitals, combined capitals, national)`);
-    if (sqm.vacancy) sources.push(`vacancy rates to ${monthLong(sqm.vacancy.as_at)} (capitals, national)`);
     out.push(h("section", { class: "card section" },
-      h("div", { class: "card-head" }, h("h2", { text: "Yields, rents and spreads" }), h("span", { class: "unit", text: "Hover a column heading for its definition" })),
-      sources.length ? h("p", { class: "note", text: `From SQM Research: ${sources.join(" and ")}. Other rows use your rental review files, if any.` }) : null,
+      h("div", { class: "card-head" }, h("h2", { text: "Yields, rents and spreads" })),
       h("div", { class: "table-wrap" }, h("table", { class: "data" },
         h("thead", {}, h("tr", {}, cols.map(([n, t]) => h("th", { text: n, title: t })))), body))));
     return out;
@@ -1054,9 +1047,7 @@
         f.last_error ? h("span", {}, h("span", { class: "status-dot c-falling" }), "Last check failed") :
           h("span", {}, h("span", { class: "status-dot c-rising" }), "Idle"));
       kv(fetchKv, "Last check", when(f.last_check));
-      kv(fetchKv, "Result", f.last_error || f.last_result || "—");
-      kv(fetchKv, "Next check", f.running ? "after this one" : when(f.next_check));
-      kv(fetchKv, "Schedule", `${f.schedule} Checks only run while the app is running; Cotality publishes on the first working day of each month.`);
+      if (f.last_error) kv(fetchKv, "Problem", h("span", { class: "alert", text: f.last_error }));
     }
     const checkBtn = h("button", { class: "button primary", type: "button", disabled: !f.enabled || f.running, text: f.running ? "Checking…" : "Check for new figures now" });
     checkBtn.addEventListener("click", async () => {
@@ -1067,15 +1058,10 @@
     });
     out.push(h("section", { class: "card" },
       h("div", { class: "card-head" }, h("h2", { text: "Automatic updates" })),
-      h("p", { class: "note", text: "The app reads Cotality's site map, opens new articles, and parses each Home Value Index PDF it finds into a release file. Each month keeps the figures as first published, so later revisions show up as revisions. Rents and vacancy rates are checked separately; see below." }),
       fetchKv, h("div", { class: "fetch-actions" }, checkBtn)));
 
     const dataKv = h("dl", { class: "kv" });
     kv(dataKv, "Folder", h("code", { text: d.location }));
-    kv(dataKv, "Showing", d.demo ? h("span", { class: "alert", text: d.waiting_for_first_fetch ? "Synthetic demo data until the first fetch finishes" : "Synthetic demo data" }) : h("span", { class: "up", text: "Your data" }));
-    kv(dataKv, "Releases", d.releases.length ? `${d.releases.length} · ${monthLong(d.releases[0].as_at)} to ${monthLong(d.latest)}` : "None");
-    kv(dataKv, "Missing months", d.gaps.length ? d.gaps.map(monthLong).join(", ") : "None");
-    kv(dataKv, "Rental reviews", d.rents.length ? `${d.rents.length} · ${quarter(d.rents[0].as_at)} to ${quarter(d.rents[d.rents.length - 1].as_at)}` : "None");
     if (d.error) kv(dataKv, "Problem", h("span", { class: "alert", text: d.error }));
     out.push(h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", { text: "Data folder" })), dataKv));
 
@@ -1083,20 +1069,14 @@
       out.push(h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", { text: "Release PDFs found" }), h("span", { class: "unit", text: `${f.articles_known} articles indexed` })),
         h("div", { class: "table-wrap" }, h("table", { class: "data" },
-          h("thead", {}, h("tr", {}, ["Published", "File", "Status", "As at", "Note"].map((c) => h("th", { class: "left", text: c })))),
+          h("thead", {}, h("tr", {}, ["Published", "File", "Status", "As at"].map((c) => h("th", { class: "left", text: c })))),
           h("tbody", {}, f.pdfs.map((p) => {
             const [label, cls] = PDF_STATUS[p.status] || [p.status || "Pending", "c-ref"];
-            let note = p.message || "";
-            if (p.status === "unreadable") {
-              const guess = p.published ? monthBefore(p.published.slice(0, 7)) : "YYYY-MM";
-              note = `Fill in by hand: aht data template ${guess} > releases/${guess}.json`;
-            }
             return h("tr", {},
               td(p.published || "—", "left"),
               h("td", { class: "left" }, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer", text: p.name })),
               h("td", { class: "left" }, h("span", { class: "status-dot " + cls }), label),
-              td(p.as_at ? monthLong(p.as_at) : "—", "left"),
-              td(note, "left wrap muted"));
+              td(p.as_at ? monthLong(p.as_at) : "—", "left"));
           }))))));
     }
 
@@ -1114,28 +1094,13 @@
     }
 
     const rf = f.rents;
-    const rentsKv = h("dl", { class: "kv" });
-    kv(rentsKv, "Weekly rents", d.sqm.rents
-      ? `To the week ending ${dayLong(d.sqm.rents.as_at)} · ${d.sqm.rents.regions.length} regions · from ${dayLong(d.sqm.rents.first)}`
-      : "None yet");
-    kv(rentsKv, "Vacancy rates", d.sqm.vacancy
-      ? `To ${monthLong(d.sqm.vacancy.as_at)} · ${d.sqm.vacancy.regions.length} regions · from ${monthLong(d.sqm.vacancy.first)}`
-      : "None yet");
     if (rf.enabled || rf.last_check) {
+      const rentsKv = h("dl", { class: "kv" });
       kv(rentsKv, "Last check", when(rf.last_check));
-      kv(rentsKv, "Result", rf.last_error ? h("span", { class: "alert", text: rf.last_error }) : rf.last_result || "—");
+      if (rf.last_error) kv(rentsKv, "Problem", h("span", { class: "alert", text: rf.last_error }));
+      if (rf.enabled) kv(rentsKv, "Next check", f.running ? "after this one" : rf.next_check ? when(rf.next_check) : "with the next check");
+      out.push(h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", { text: "Rents and vacancy" })), rentsKv));
     }
-    if (rf.enabled) kv(rentsKv, "Next check", f.running ? "after this one" : rf.next_check ? when(rf.next_check) : "with the next check");
-    kv(rentsKv, "Rental reviews", d.rents.length ? `${d.rents.length} · ${quarter(d.rents[0].as_at)} to ${quarter(d.rents[d.rents.length - 1].as_at)}` : "None");
-    out.push(h("section", { class: "card" },
-      h("div", { class: "card-head" }, h("h2", { text: "Rents and vacancy" })),
-      h("p", { class: "note" }, "Weekly asking rents and monthly vacancy rates come from ",
-        h("a", { href: "https://sqmresearch.com.au/property/weekly-rents", target: "_blank", rel: "noopener noreferrer", text: "SQM Research" }),
-        `. While the app is running it checks every ${rf.every_hours} hours: SQM adds a rents reading each week and a vacancy rate each month. Rents are the median advertised rent for all houses, all units and all dwellings in each capital, the capital city average and Australia. Vacancy is the share of rental stock advertised for three weeks or more, for each capital and Australia.`),
-      rentsKv,
-      h("p", { class: "note", text: "SQM does not cover the rest of each state. For those regions you can add Cotality's quarterly rental review by hand, one file per quarter; where SQM covers a region its figures are used instead." }),
-      h("p", {}, h("code", { text: `aht data template 2026-12 --rents > "${d.location}/rents/2026-12.json"` })),
-      h("p", { class: "note", text: "Then fill in the figures and run aht data validate. The schema is in docs/data-format.md." })));
     return out;
   }
 
